@@ -1,0 +1,9 @@
+// Standalone: build with `cd addons/video-uploader && ./gradlew assembleRelease` from the repo root
+// gradle wrapper, or open this folder in Android Studio.
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:8.7.3' }
+}
+allprojects {
+    repositories { google(); mavenCentral() }
+}

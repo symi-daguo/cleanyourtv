@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">手机传片</string>
+    <string name="title">手机传片到电视</string>
+    <string name="hint_connect">手机连同一个 Wi-Fi，浏览器打开下面地址</string>
+    <string name="hint_drop">把视频拖进去，或点“选择视频”。传完回到桌面，下一次轮换就会播到它。</string>
+    <string name="state_idle">等待手机连接</string>
+    <string name="state_serving">服务已启动</string>
+</resources>

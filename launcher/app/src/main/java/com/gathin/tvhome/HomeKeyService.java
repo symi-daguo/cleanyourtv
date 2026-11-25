@@ -372,6 +372,13 @@ public class HomeKeyService extends AccessibilityService {
         if (stillArmed(SystemClock.elapsedRealtime(), powerOnUntil)) openHome();
     }
 
+    /** power_on_home: a key on Home hands the TV to the user too. With key_filter false this service sees no keys,
+     *  so an input picked from the Inputs menu was sent back to Home until the window ran out. */
+    static void keyOnHome() {
+        HomeKeyService service = running;
+        if (service != null) service.powerOnUntil = 0;
+    }
+
     static boolean stillArmed(long now, long armedUntil) {
         return now < armedUntil;
     }

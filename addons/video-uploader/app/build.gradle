@@ -1,0 +1,28 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.gathin.tvhome.uploader'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.gathin.tvhome.uploader'
+        // 21 like the launcher's own low-SDK build: the sets that need this (Android 6 VIDAA) are the ones
+        // where pushing clips over adb is the only alternative.
+        minSdk 21
+        // 34 keeps lintVital happy; requestLegacyExternalStorage in the manifest keeps the public
+        // Movies folder writable on the Android 9 and 6 sets this add-on targets.
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.debug
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies { testImplementation 'junit:junit:4.13.2' }
