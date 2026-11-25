@@ -318,6 +318,18 @@ Mixkit 的许可覆盖个人与商用，但不允许再分发原始文件，所�
 - **内存**：400 MB 的片子也不会读进内存，8 KB 缓冲流式写盘，一次只服务一个连接，避免弱机被拖死
 - **边界**：外部存储被裁掉的机器（海信 VIDAA）用不了手机传片，还是走 `push-videos.sh` 的 adb 推送
 
+**小米 / MIUI 电视：每次重启后要重跑一次**
+
+MIUI 固件在每次开机时会做三件事：把自带桌面 `com.mitv.tvhome` 重新启用、把 HDMI-CEC 重新打开、丢掉
+无障碍绑定。结果是重启后原生桌面又抢回 Home，CEC 一开盒子会每 2 秒宣称自己是活动源（把电视输入抢来抢去、
+音频啪啪响）。一条命令全部复位，可重复执行：
+
+```bash
+bash skills/cleanyourtv-cn/scripts/claim-home-xiaomi.sh <电视IP>
+```
+
+这是固件行为，无法一次性杜绝——写进开机流程（或用它的自动化）最省事。
+
 **可调的键**（在 `launcher/app/src/main/res/values/config.xml`，或主题的 `config.json` 里覆盖同名项）
 
 | 键 | 默认 | 作用 |
