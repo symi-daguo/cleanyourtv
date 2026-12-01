@@ -131,8 +131,9 @@ final class WallpaperPlayer {
         } else if (context.getExternalFilesDir(null) == null) {
             // No external storage at all (Hisense VIDAA: /sdcard is a symlink to a mount that is not there), so neither a
             // pushed collection nor a config.json can arrive. The low-SDK build bundles a few pictures in assets for
-            // exactly this case; they rotate on their own clock, one a minute, and carry the drift by default because
-            // no key can ever be sent to turn it on.
+            // exactly this case; they rotate on their own clock, one a minute. The drift follows wallpaper_motion
+            // rather than being forced: a picture that has to read as a poster (a course date, a menu) was being
+            // enlarged and panned until its edges were cut off, and no key is not a reason to override the setting.
             try {
                 String[] bundled = context.getAssets().list("wallpapers");
                 if (bundled != null) {
@@ -147,7 +148,7 @@ final class WallpaperPlayer {
                 if (first != null) {
                     root.addView(image, 0, new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                    motion = true;
+                    motion = config.wallpaperMotion;
                     show(first);
                 }
             }

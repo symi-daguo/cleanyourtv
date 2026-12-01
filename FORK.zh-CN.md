@@ -19,6 +19,7 @@
 | **内存回收后重载**：`onTrimMemory` 会清空壁纸，`start()` 检查 `current == null` 后重新解码 | `WallpaperPlayer.java` |
 | **视频背景**：`video_wallpaper` / `screensaver_video` 让桌面和待机屏播一段循环静音视频；片源在主题的 `videos/`，外部存储被裁掉的机器用应用私有目录；没有片源就不挂层，零开销。**渲染路径按设备选择**：海信 VIDAA（maxim）走 `SurfaceView` 硬件直通（它的 GPU 纹理绑定每几帧失败一次，GL 0x500）；小米盒子（Amlogic + MIUI）走 `TextureView`（MIUI 的不透明窗口会挡住 SurfaceView 背后的画面，而它的 GPU 走纹理满帧 29.7fps）。`video_textureview` 键切换 | `VideoLayer.java`、`ClockDream.java`、`MainActivity.java` |
 | **手机传片**：`addons/video-uploader/` 在电视上跑一个局域网网页（端口 8790），手机浏览器选视频直接传进桌面的片源目录；8 KB 缓冲流式落盘，400 MB 片子不进内存；桌面保持无网络权限 | `addons/video-uploader/` |
+| **内置壁纸不强制漂移**：`assets/wallpapers/` 里打包的图遵守 `wallpaper_motion`（默认 false = 静止完整显示）。以前强制开漂移，把图片放大后平移，做海报/展板时四周内容被裁掉 | `WallpaperPlayer.java` |
 | **按使用频率排序**：读系统使用统计（需 `appops set ... GET_USAGE_STATS allow`），用得多的排前面，最常用 4 个自动进 dock，无授权时退回字母序 | `AppAdapter.java`、`AndroidManifest.xml` |
 ## 跟上上游
 

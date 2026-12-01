@@ -318,6 +318,25 @@ Mixkit 的许可覆盖个人与商用，但不允许再分发原始文件，所�
 - **内存**：400 MB 的片子也不会读进内存，8 KB 缓冲流式写盘，一次只服务一个连接，避免弱机被拖死
 - **边界**：外部存储被裁掉的机器（海信 VIDAA）用不了手机传片，还是走 `push-videos.sh` 的 adb 推送
 
+**临时把背景换成一张静态海报（拍视频、做展板）**
+
+拍宣传片、做门店展板时经常需要"背景固定成一张图"。海信这类**外部存储被裁掉**的机器推不了 config.json，
+只能把图打进包：
+
+1. 图按屏幕尺寸备好（1920×1080 JPEG；CENTER_CROP 居中，比例不同会裁边）
+2. 替换 `launcher/app/src/min23/assets/wallpapers/`（**只留一张**，多张会轮换）
+3. `config.xml` 里 `video_wallpaper` 改 `false`
+4. `./gradlew assembleRelease -PlauncherMinSdk=23`，装到电视
+
+**拍完要还原**：assets 换回原来的图 + `video_wallpaper` 改回 `true`，重新构建安装即可。
+
+> 内置壁纸以前**强制开漂移**（放大 + 平移），做海报时四周内容会被裁掉；现在改为遵守
+> `wallpaper_motion`（默认 `false` = 静止完整显示）。做展板必须保持 false。
+
+有外部存储的机器（小米盒子）不用重建包：把图推到
+`/sdcard/Android/data/com.gathin.tvhome/files/wallpapers/`，再在 `config.json` 里写
+`{"video_wallpaper": false}` 即可，改完重启桌面生效。
+
 **小米 / MIUI 电视：每次重启后要重跑一次**
 
 MIUI 固件在每次开机时会做三件事：把自带桌面 `com.mitv.tvhome` 重新启用、把 HDMI-CEC 重新打开、丢掉
