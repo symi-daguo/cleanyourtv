@@ -1517,8 +1517,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 case KeyEvent.KEYCODE_DPAD_DOWN: pondLayer.steer(0, 1); break;
                 case KeyEvent.KEYCODE_DPAD_LEFT: pondLayer.steer(-1, 0); break;
                 case KeyEvent.KEYCODE_DPAD_RIGHT: pondLayer.steer(1, 0); break;
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_ENTER: pondLayer.scatter(); break;
+                // Only the direction keys feed the pond. Confirm opens the focused app and Menu opens the tile's
+                // menu - both measured on the Xiaomi box, each of them also fired its real action. A direction key
+                // only moves focus, so a crumb and a ripple there cost the viewer nothing.
                 default: break;
             }
         }
