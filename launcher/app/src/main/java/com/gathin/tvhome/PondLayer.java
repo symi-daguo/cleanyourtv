@@ -36,7 +36,7 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
 
     private static final String TAG = "TvHome.Pond";
     private static final int TARGET_MS = 33;          // 30 fps: half the CPU of 60, enough for slow water
-    private static final int KOI = 8;
+    private static final int KOI = 10;
     private static final int BUBBLES = 14;
     private static final int MOTES = 26;
 
@@ -89,6 +89,9 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
     private final Path rayPath = new Path();
     private final Path plantPath = new Path();
     private final Path jellyPath = new Path();
+    private final Path weedPath = new Path();
+    /** Weed stalks: x, base y, height, lean, phase. Built once, bent every frame. */
+    private float[][] weeds;
     private final RectF tmpRect = new RectF();
 
     private Shader waterShader;
@@ -165,7 +168,7 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
                     new float[]{0f, 0.32f, 0.68f, 1f}, Shader.TileMode.CLAMP);
         } else {
             waterShader = new LinearGradient(0, 0, 0, height,
-                    new int[]{0xFF0C3C46, 0xFF104B52, 0xFF0C3F48, 0xFF06202A},
+                    new int[]{0xFF0A4A55, 0xFF0D5C66, 0xFF0A4C56, 0xFF062430},
                     new float[]{0f, 0.30f, 0.68f, 1f}, Shader.TileMode.CLAMP);
         }
         int[] pondTints = {0x2A3FD0D8, 0x2433BFC8, 0x1E5FD4CC, 0x1A2FA8B8};
@@ -179,18 +182,26 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         }
         // Shafts, shimmer: two shaders each, built here rather than per frame.
         rayShaderPond = new LinearGradient(0, 0, 0, height,
-                new int[]{0x22FFF4C8, 0x05000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+                new int[]{0x1AFFF4C8, 0x04000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
         rayShaderDeep = new LinearGradient(0, 0, 0, height,
-                new int[]{0x1A8FD8FF, 0x05000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+                new int[]{0x1690D8FF, 0x04000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
         shimmerPond = new LinearGradient(0, 0, 0, height * 0.16f,
                 new int[]{0x1EFFFFFF, 0x00000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
         shimmerDeep = new LinearGradient(0, 0, 0, height * 0.16f,
                 new int[]{0x1460C0FF, 0x00000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+        // Weed beds along the floor: a pond without plants reads as an empty aquarium.
+        weeds = new float[11][];
+        for (int i = 0; i < weeds.length; i++) {
+            float x = width * (0.03f + i * 0.094f) + (i % 2 == 0 ? 0 : width * 0.022f);
+            float h = height * (0.16f + (i % 4) * 0.075f + random.nextFloat() * 0.05f);
+            weeds[i] = new float[]{x, height * (1.0f + 0.02f * (i % 3)), h,
+                    0.10f + random.nextFloat() * 0.16f, random.nextFloat() * 6.28f};
+        }
         plantPath.reset();
         if (!deep()) {
             for (int i = 0; i < 9; i++) {
                 float cx = width * (0.04f + i * 0.115f) + (i % 2 == 0 ? 0 : width * 0.03f);
-                float cy = height * (0.95f + (i % 3) * 0.02f);
+                float cy = height * (0.98f + (i % 3) * 0.015f);
                 plantPath.addCircle(cx, cy, width * (0.055f + (i % 4) * 0.012f), Path.Direction.CW);
             }
         }
@@ -198,7 +209,7 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
 
     private void seedAll() {
         koi.clear();
-        int[] hues = {0, 1, 0, 2, 3, 4, 1, 0};
+        int[] hues = {0, 1, 0, 2, 3, 4, 1, 0, 2, 4};
         for (int i = 0; i < KOI; i++) {
             Koi k = new Koi();
             // Three depth bands: far ones smaller, dimmer and slower, which is what gives the picture a bottom.
@@ -207,7 +218,9 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
             k.y = height * (0.22f + random.nextFloat() * 0.58f);
             k.angle = random.nextFloat() * 360f;
             k.speed = (14f + random.nextFloat() * 12f) * k.depth;
-            k.bodyLength = height * (0.042f + random.nextFloat() * 0.028f) * k.depth;
+            // 45-75 px at 1080p read as specks, not fish: the base is larger and depth only narrows the range,
+            // so a far fish is still recognisably a fish and a near one fills the eye.
+            k.bodyLength = height * (0.062f + random.nextFloat() * 0.042f) * (0.62f + 0.38f * k.depth);
             k.kind = i % 4;
             if (k.kind == 1) k.bodyLength *= 0.82f;
             if (k.kind == 2) k.bodyWidth = k.bodyLength * 0.52f;
@@ -369,14 +382,22 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
             float baseX = width * (0.12f + i * (0.76f / rays)) + (float) Math.sin(t * 0.13f + i) * width * 0.03f;
             float lean = width * (0.10f + 0.03f * (i % 2));
             float halfW = width * (0.035f + 0.012f * (float) Math.sin(t * 0.21f + i * 1.3f));
-            rayPath.reset();
-            rayPath.moveTo(baseX - halfW, 0);
-            rayPath.lineTo(baseX + halfW, 0);
-            rayPath.lineTo(baseX + lean + halfW * 1.7f, height);
-            rayPath.lineTo(baseX + lean - halfW * 1.7f, height);
-            rayPath.close();
-            c.drawPath(rayPath, light);
+            // Soft edge: a wide, very faint copy under the shaft. A single quad has a hard trapezoid edge that
+            // reads as a lit shape rather than light.
+            for (int pass = 0; pass < 2; pass++) {
+                float spread = pass == 0 ? 1f : 2.1f;
+                float alpha = pass == 0 ? 1f : 0.42f;
+                rayPath.reset();
+                rayPath.moveTo(baseX - halfW * spread, 0);
+                rayPath.lineTo(baseX + halfW * spread, 0);
+                rayPath.lineTo(baseX + lean + halfW * 1.7f * spread, height);
+                rayPath.lineTo(baseX + lean - halfW * 1.7f * spread, height);
+                rayPath.close();
+                light.setAlpha((int) (255 * alpha));
+                c.drawPath(rayPath, light);
+            }
         }
+        light.setAlpha(255);
         light.setShader(null);
 
         // Glow pools on four different periods, so the light never visibly repeats.
@@ -403,6 +424,7 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         }
 
         if (!deep()) {
+            drawWeeds(c, t);
             plant.setStyle(Paint.Style.FILL);
             plant.setColor(0x2E34A06A);
             c.drawPath(plantPath, plant);
@@ -435,10 +457,16 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         // Tail behind the body, with a travelling wave so it lags the body the way a real one does.
         tailPath.reset();
         float tailLen = k.kind == 2 ? 0.95f : k.kind == 1 ? 0.90f : 0.82f;
+        // A forked tail: two blades that meet in a notch, not a solid triangle. The notch is what reads as silk
+        // in water rather than a paper fin.
         tailPath.moveTo(-len * 0.44f, 0);
-        tailPath.quadTo(-len * 0.62f, -wid * 0.34f + swing * wid * 0.9f, -len * tailLen, -wid * 0.60f + swing * wid * 1.15f);
-        tailPath.quadTo(-len * 0.66f, swing * wid * 0.4f, -len * tailLen, wid * 0.60f + swing * wid * 1.15f);
-        tailPath.quadTo(-len * 0.62f, wid * 0.34f + swing * wid * 0.9f, -len * 0.44f, 0);
+        tailPath.quadTo(-len * 0.64f, -wid * 0.30f + swing * wid * 1.0f,
+                -len * tailLen, -wid * 0.66f + swing * wid * 1.3f);
+        tailPath.quadTo(-len * 0.72f, -wid * 0.10f + swing * wid * 0.6f,
+                -len * (tailLen - 0.10f), swing * wid * 0.7f);
+        tailPath.quadTo(-len * 0.72f, wid * 0.10f + swing * wid * 0.6f,
+                -len * tailLen, wid * 0.66f + swing * wid * 1.3f);
+        tailPath.quadTo(-len * 0.64f, wid * 0.30f + swing * wid * 1.0f, -len * 0.44f, 0);
         tailPath.close();
         fin.setStyle(Paint.Style.FILL);
         fin.setColor(finColor(k.hue, k.depth));
@@ -482,6 +510,17 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
             c.restore();
         }
 
+        // Lateral line: the one detail that makes a flat fill read as a fish body rather than a shape.
+        shade.setShader(null);
+        shade.setColor(withAlpha(0xFFFFFFFF, 46));
+        shade.setStyle(Paint.Style.STROKE);
+        shade.setStrokeWidth(Math.max(1f, wid * 0.05f));
+        rayPath.reset();
+        rayPath.moveTo(len * 0.34f, wid * 0.02f);
+        rayPath.quadTo(0, wid * 0.10f + bend * 0.5f, -len * 0.40f, bend * 0.8f);
+        c.drawPath(rayPath, shade);
+        shade.setStyle(Paint.Style.FILL);
+
         float eyeR = Math.max(1.6f, wid * 0.11f);
         eye.setColor(0xE0101820);
         c.drawCircle(len * 0.31f, -wid * 0.17f, eyeR, eye);
@@ -490,6 +529,28 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         c.drawCircle(len * 0.31f + eyeR * 0.3f, -wid * 0.17f - eyeR * 0.3f, eyeR * 0.34f, eye);
 
         c.restore();
+    }
+
+    /** Weed blades: one quadratic per stalk, its tip swung by a slow sine, thicker and darker at the base. */
+    private void drawWeeds(Canvas c, float t) {
+        if (weeds == null) return;
+        for (int i = 0; i < weeds.length; i++) {
+            float[] w = weeds[i];
+            float baseX = w[0], baseY = w[1], h = w[2], lean = w[3], phase = w[4];
+            float sway = (float) Math.sin(t * 0.55f + phase) * width * 0.018f;
+            for (int blade = 0; blade < 2; blade++) {
+                float spread = (blade == 0 ? -1f : 1f) * width * 0.012f;
+                weedPath.reset();
+                weedPath.moveTo(baseX + spread, baseY);
+                weedPath.quadTo(baseX + spread + lean * h * 0.5f + sway * 0.5f, baseY - h * 0.55f,
+                        baseX + spread + lean * h + sway, baseY - h);
+                plant.setStyle(Paint.Style.STROKE);
+                plant.setStrokeWidth(Math.max(1.5f, width * 0.0035f));
+                plant.setColor(0x552E8F63);
+                c.drawPath(weedPath, plant);
+            }
+        }
+        plant.setStyle(Paint.Style.FILL);
     }
 
     private void drawBubble(Canvas c, Bubble b) {
