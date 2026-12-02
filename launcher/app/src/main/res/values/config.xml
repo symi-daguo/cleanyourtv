@@ -298,6 +298,11 @@
     <!-- The date and the line between the clock and the date in the clock's full white instead of dimmed. Can also be
          set with "header_white" in a theme. -->
     <bool name="header_white">false</bool>
+
+    <!-- The header's text colour follows the wallpaper: dark text on a light picture, white on a dark one.
+         Sampled on a 16x16 grid when the picture lands, so a poster or a bright photo stays readable.
+         Off by default: a designed header keeps its own colours. -->
+    <bool name="text_color_auto">false</bool>
     <!-- Optional VPN app the network pill opens (hold the pill for Wi-Fi settings), e.g. the package of the
          VPN you use. Empty: the pill opens Wi-Fi settings. The green VPN badge shows for any VPN either way;
          with an app set here, a red "VPN off" badge also shows while no VPN is up. -->

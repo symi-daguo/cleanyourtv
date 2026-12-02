@@ -464,6 +464,41 @@ final class WallpaperPlayer {
     }
 
     /** Puts a picture on screen and releases the previous one after a frame has drawn the new one. */
+    /** Told the average brightness (0-255) of every picture that lands, so the header can pick its colour. */
+    interface OnBrightness {
+        void brightness(int level);
+    }
+
+    private OnBrightness onBrightness;
+
+    void setOnBrightness(OnBrightness listener) {
+        onBrightness = listener;
+    }
+
+    /**
+     * Mean luma of a picture, sampled on a 16x16 grid.
+     *
+     * <p>Sampling rather than averaging every pixel keeps this at 256 reads - under a millisecond on the sets
+     * this runs on - which matters because it is on the path that puts a wallpaper up. Luma weights are Rec.601,
+     * the same ones the eye uses to decide whether white text will read over a picture.
+     */
+    private static int brightnessOf(Bitmap bitmap) {
+        if (bitmap == null || bitmap.isRecycled()) return -1;
+        int w = bitmap.getWidth(), h = bitmap.getHeight();
+        if (w <= 0 || h <= 0) return -1;
+        int stepX = Math.max(1, w / 16), stepY = Math.max(1, h / 16);
+        long sum = 0;
+        int n = 0;
+        for (int y = 0; y < h; y += stepY) {
+            for (int x = 0; x < w; x += stepX) {
+                int c = bitmap.getPixel(x, y);
+                sum += (299 * ((c >> 16) & 0xFF) + 587 * ((c >> 8) & 0xFF) + 114 * (c & 0xFF)) / 1000;
+                n++;
+            }
+        }
+        return n == 0 ? -1 : (int) (sum / n);
+    }
+
     private void show(Bitmap bitmap) {
         Bitmap old = current;
         current = bitmap;
@@ -471,6 +506,10 @@ final class WallpaperPlayer {
         root.setBackground(null);
         image.setImageBitmap(bitmap);
         if (old != null && old != bitmap) image.postDelayed(old::recycle, 500);
+        if (onBrightness != null) {
+            int level = brightnessOf(bitmap);
+            if (level >= 0) onBrightness.brightness(level);
+        }
     }
 
     /** Bundled pictures rotate a minute at a time when the set gives us no interval to read. */

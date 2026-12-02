@@ -519,6 +519,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         getWindow().setBackgroundDrawable(null);
         int beforeWallpaper = root.getChildCount();
         wallpaperPlayer = new WallpaperPlayer(this, root, cfg);
+        if (cfg.textColorAuto) wallpaperPlayer.setOnBrightness(this::applyHeaderContrast);
         // Above the still picture (which stays on screen until the first video frame), below the UI. The layer
         // is a SurfaceView: its surface sits behind this window, so the window must leave its own pixels
         // transparent there - one opaque background fill over the whole root and the video is invisible.
@@ -587,7 +588,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 && !cfg.topMenu && !getResources().getBoolean(R.bool.rtl_menu_bar)) {
             centerCompactHeader();
         }
-        if (cfg.headerWhite) {
+        if (cfg.headerWhite && !cfg.textColorAuto) {
             // The clock's own white for the date and the line before it, instead of their dimmed whites.
             ((TextView) findViewById(R.id.date)).setTextColor(Color.WHITE);
             findViewById(R.id.clockDivider).setBackgroundColor(Color.WHITE);
@@ -1213,6 +1214,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * it was up, so the plain colour comes back here, and the picture with it: start() reloads when it finds
      * no bitmap on screen, which is the state releasePicture left.
      */
+    /**
+     * text_color_auto: the date and its divider follow the picture behind them.
+     *
+     * <p>Luma 130 is the crossing point used by TV overlays: below it a picture is dark enough that white text
+     * reads, above it the dark ink does. Only the header block follows - the dock and the tiles keep the colours
+     * the theme set, because they sit on their own cards.
+     */
+    private void applyHeaderContrast(int level) {
+        boolean lightPicture = level >= 130;
+        int ink = lightPicture ? Color.rgb(22, 28, 34) : Color.WHITE;
+        TextView date = findViewById(R.id.date);
+        if (date != null) date.setTextColor(ink);
+        View divider = findViewById(R.id.clockDivider);
+        if (divider != null) divider.setBackgroundColor(ink);
+    }
+
     private void videoGaveUp() {
         runOnUiThread(() -> {
             videoLayer = null;

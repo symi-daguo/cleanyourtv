@@ -21,6 +21,7 @@
 | **手机传片**：`addons/video-uploader/` 在电视上跑一个局域网网页（端口 8790），手机浏览器选视频直接传进桌面的片源目录；8 KB 缓冲流式落盘，400 MB 片子不进内存；桌面保持无网络权限 | `addons/video-uploader/` |
 | **内置壁纸不强制漂移**：`assets/wallpapers/` 里打包的图遵守 `wallpaper_motion`（默认 false = 静止完整显示）。以前强制开漂移，把图片放大后平移，做海报/展板时四周内容被裁掉 | `WallpaperPlayer.java` |
 | **活的池塘背景**（`pond_wallpaper`，默认关）：SurfaceView + Canvas 逐帧手绘，7 条锦鲤、焦散、涟漪，遥控器方向键鱼群跟随、确认键撒食。零位图零解码器，APK +5 KB、堆 +几百 KB；不消费按键，导航不受影响 | `PondLayer.java` |
+| **文字颜色自适应**（`text_color_auto`，默认关）：换壁纸时按 16×16 采样亮度，浅图用深色字、深图用白字，只动日期与分隔线；解决浅色海报上白字糊掉的问题 | `WallpaperPlayer.java` + `MainActivity.java` |
 | **按使用频率排序**：读系统使用统计（需 `appops set ... GET_USAGE_STATS allow`），用得多的排前面，最常用 4 个自动进 dock，无授权时退回字母序 | `AppAdapter.java`、`AndroidManifest.xml` |
 ## 跟上上游
 
