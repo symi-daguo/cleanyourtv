@@ -315,6 +315,37 @@ Mixkit 的许可覆盖个人与商用，但不允许再分发原始文件，所�
 
 有外部存储的机器：`config.json` 写 `{"text_color_auto": true}`，不用重装。
 
+**3D 动物主题（猫 / 狗 / 狼 / 鹰 / 食人鱼，预渲染成视频）**
+
+想要"真 3D 立体感"的动物背景时走这条：**先在电脑上用 Blender 渲染成 1080p 循环视频，再当视频壁纸播**。
+不在电视上跑 3D 引擎——Filament 那种方案要 2–4MB 库 + 模型贴图 + GPU 蒙皮，海信的 GL 驱动本来就抛 0x500。
+预渲染等于把 3D 算力搬到工作站，电视只吃一个它本来就有的解码器。
+
+模型：**Quaternius「Ultimate Animated Animal Pack」，CC0 1.0，免署名可商用**，含 Cat / Dog / Wolf / Eagle /
+Piranha 五种带骨骼动画的动物（Cat 807 面，Idle + Walking 各 40 帧）。
+
+```bash
+# 1) 下载并解压 CC0 包（Blends/ 和 FBX/）
+#    https://quaternius.com/packs/ultimateanimatedanimals.html
+# 2) 渲染（Blender 5.x，headless）
+/Applications/Blender.app/Contents/MacOS/Blender --background \
+  --python skills/cleanyourtv-cn/scripts/render-animal-theme.py -- \
+  --pack "/path/Animal Pack Vol.2 by @Quaternius" --animal Cat --out /tmp/animal
+# 3) 合成乒乓循环（正放+倒放 80 帧，2.7 秒，避免 1.3 秒循环的机械重复）
+ffmpeg -y -framerate 30 -i /tmp/animal/f_%04d.png \
+  -filter_complex "[0:v]split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1[o]" -map "[o]" \
+  -c:v libx264 -profile:v main -level 4.0 -pix_fmt yuv420p -crf 20 -movflags +faststart /tmp/animal/loop.mp4
+# 4) 推到电视，走现有视频壁纸
+bash skills/cleanyourtv-cn/scripts/push-videos.sh <电视IP> /tmp/animal/loop.mp4
+```
+
+脚本里已经踩过的坑都写死了：模型原始 5.7 单位要缩到 1.5 米（否则灯光全黑）、`.blend` 自带 50% 分辨率
+要显式覆盖（否则输出 960x540）、加 Subdivision Surface + Smooth Shading（否则是折纸）、三点光 + f/1.8 景深。
+
+**能力边界要清楚**：CC0 免费低模的天花板就是"圆润卡通 3D"，做不出照片级真实。要更真得换高模
+（付费或 CC-BY 精细模型）+ 毛发系统，渲染时间会从 34 秒涨到几十分钟。眼下的素材适合"氛围背景"，
+不适合"主角特写"。
+
 **活的池塘背景（`pond_wallpaper`，默认关；两种主题）**
 
 不是播放视频，也不是跑 WebView，而是**用代码逐帧画**。两种主题：
