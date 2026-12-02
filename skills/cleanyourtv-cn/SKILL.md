@@ -384,10 +384,55 @@ bash skills/cleanyourtv-cn/scripts/push-videos.sh <电视IP> /tmp/catday/cat-day
 5. **窗户发光强度**：3.2 会过曝成一团白，0.9 变成磨砂玻璃，**2.2** 才像外面有太阳
 6. **书架和书要共用同一 z 底面**，否则书会悬空 40cm
 
+### 在设置里指定用哪只（`video_file`）
+
+预渲染视频是"固定内容"，所以"换品种"= **换视频文件**。`config.xml` 的 `video_file` 填文件名即可钉死：
+
+```xml
+<string name="video_file" translatable="false">cat-day.mp4</string>
+```
+
+- **留空**：保持原逻辑，`videos/` 目录里所有片子轮换
+- **填名字**：只播这一个（名字对不上就退回轮换，不会黑屏）
+
+有外部存储的机器改 `config.json` 更省事：`{"video_file": "cat-day-black.mp4"}`，不用重装。
+
+配合 `--variant` 就能出多只：
+
+```bash
+Blender --background --python render-animal-day.py -- --glb cat.glb --variant black --out /tmp/catblack
+# tabby（原色）/ grey / black / white / ginger / cream
+```
+
+推上去之后在配置里选文件名即可。变体是在 shader 里对 albedo 做色相/饱和度/明度调整——
+花纹保留、颜色改变，不用手绘贴图。
+
+### 走动：动画是原地的，位移要自己驱动
+
+Vuena 这套动画**全部是原地动画**（实测 walk/run 的 dx=dy=0，这是游戏资产的常规做法）。
+只播 walk 就是"原地踏步"，看上去没有交互。脚本里把两件事拆开：
+
+- **骨骼动画**照常循环（给 fcurve 加 CYCLES 修改器）
+- **root 位移**单独给 armature 的 location 打线性关键帧，从 x0 走到 x1
+- **朝向**转到行进方向（`rotation_euler.z = ±90°`）
+
+动线：`0 → -0.72`（去左边食盆）→ 吃 → `-0.72 → -0.18`（溜达回来）→ 坐 → `-0.18 → 0.62`（去右边玩具）
+→ 跳 → 扑 → `0.62 → 0.10`（跑回中间）。**位移限制在 ±0.75 米内**——可见地板约 2.4 米宽，
+第一次给到 -1.25 米，猫直接走出画面了。
+
 ### 成品与验证
 
-`assets/animal/cat-day-1080p.mp4`（932 KB / 496 帧 / 16.5 秒）。
-海信实测：**23.8 MB**、0 崩溃、0 视频错误；隔 5 秒三帧画面差异 3.27% / 3.09%，确认在做不同动作。
+`assets/animal/cat-day-1080p.mp4`（1.45 MB / 597 帧 / 19.9 秒 / 13 段）。
+海信实测：**25.0 MB**、0 崩溃、0 视频错误。
+
+**位置量化**（从成片抽帧，按猫的橙色像素重心算）：
+`1s → x=52%（居中坐下）`、`6s → x=37%（正走向左边）`、`9s → 50%`、`17s → 50%`。
+**居中达标，走动确认。**
+
+> **海信的一个坑**：连续 `am force-stop` + 快速重启桌面若干次之后，视频层会变成纯色不显示，
+> 日志刷 `GLConsumer: bindTextureImage: clearing GL error 0x500`，但**这跟视频文件无关**——
+> 同一条能播的视频也黑。`adb reboot` 后立即恢复。GL 0x500 平时也一直有（约 54 条/14 秒），
+> 是海信的常态警告，不是故障判据。
 
 ### 边界
 

@@ -13,9 +13,17 @@ Model facts this script relies on:
         idle_alt 58  jump 32  attack 29  run 13  hit 14  death 32
     blink bones and a jaw bone, so the clips carry expression rather than only posture.
 
-The day: sleep -> wake -> meow -> walk to the bowl -> eat -> sit -> groom -> walk -> hop up -> pounce -> run ->
-settle. Twelve clips, ~16 s, which is long enough that a viewer does not perceive a loop. `attack` and `run` are
-used as play, not aggression; `hit` and `death` are left out on purpose - a family set does not need them.
+The day: sleep -> wake -> meow -> walk to the bowl -> eat -> sit -> groom -> cross to the toy -> hop -> pounce ->
+run back -> settle. Twelve clips, ~20 s, which is long enough that a viewer does not perceive a loop. `attack`
+and `run` are used as play, not aggression; `hit` and `death` are left out on purpose - a family set does not
+need them.
+
+Every clip in this pack is authored in place (measured: dx = 0 across walk and run). Travel is therefore driven
+here: the clip loops on its own keys while the armature root is carried along a straight line and the body is
+turned to face the way it goes - the same split a game engine makes between bone animation and root motion.
+
+Coat variants: pass --variant to recolour the albedo in the shader (tabby as shipped, plus grey, black, white,
+ginger, cream). One model, several animals; the pattern stays, the colour moves.
 
 Usage:
 
@@ -45,9 +53,23 @@ import bpy
 from mathutils import Vector
 
 # clip: frames, in the order they play
+# name, frames, travel (x from -> x to) or None to stay put
 DAY = [
-    ("sleep", 72), ("idle", 48), ("call", 38), ("walk", 19), ("eat", 72), ("sit", 48),
-    ("idle_alt", 58), ("walk", 19), ("jump", 32), ("attack", 29), ("run", 13), ("sit", 48),
+    ("sleep", 72, None),
+    ("idle", 48, None),
+    ("call", 38, None),
+    # Travel stays inside +/-0.75 m: the visible floor is about 2.4 m across, and the first attempt walked to
+    # -1.25 and simply left the frame.
+    ("walk", 54, (0.0, -0.72)),      # trots to the bowl on the left, clip loops 3x
+    ("eat", 72, None),
+    ("walk", 42, (-0.72, -0.18)),    # wanders back toward centre
+    ("sit", 48, None),
+    ("idle_alt", 58, None),
+    ("walk", 36, (-0.18, 0.62)),     # crosses to the toy on the right
+    ("jump", 32, None),
+    ("attack", 29, None),
+    ("run", 20, (0.62, 0.10)),       # runs back to the middle
+    ("sit", 48, None),
 ]
 
 
@@ -59,7 +81,29 @@ def args():
     p.add_argument("--pixel", type=int, default=1920)
     p.add_argument("--samples", type=int, default=64)
     p.add_argument("--clips", default="", help="override, e.g. 'idle:48,sit:48'")
+    p.add_argument("--variant", default="",
+                   help="coat: tabby (as shipped) | grey | black | white | ginger | cream. "
+                        "Recolours the albedo in the shader, so one model yields several animals.")
     return p.parse_args(argv)
+
+
+def fcurves_of(action):
+    """Every fcurve in an action, across Blender's action layouts.
+
+    Blender 4.4 moved actions to layers/strips/channelbags; 5.x can hand back an action whose legacy
+    `action.fcurves` is empty even though it is full of curves. Reading through the new structure first, then
+    falling back, is what makes this script work on both.
+    """
+    layers = getattr(action, "layers", None)
+    if layers:
+        out = []
+        for layer in layers:
+            for strip in getattr(layer, "strips", []):
+                for bag in getattr(strip, "channelbags", []):
+                    out.extend(bag.fcurves)
+        if out:
+            return out
+    return list(getattr(action, "fcurves", []))
 
 
 def bbox(obj):
@@ -92,6 +136,57 @@ def glow(name, color, strength):
     e.inputs[1].default_value = strength
     nt.links.new(e.outputs[0], out.inputs["Surface"])
     return m
+
+
+# hue shift (deg), saturation multiplier, value multiplier, and an optional colour cast
+VARIANTS = {
+    "tabby":  (0.0, 1.00, 1.00, None),
+    "grey":   (0.0, 0.18, 0.95, (0.62, 0.62, 0.66)),
+    "black":  (0.0, 0.25, 0.22, (0.10, 0.10, 0.12)),
+    "white":  (0.0, 0.06, 1.55, (1.00, 0.99, 0.97)),
+    "ginger": (0.02, 1.35, 1.10, None),
+    "cream":  (0.0, 0.35, 1.25, (1.00, 0.95, 0.86)),
+}
+
+
+def apply_variant(variant):
+    """Recolour the animal by piping its albedo through a hue/saturation node.
+
+    The pack ships one coat (an orange tabby). A theme needs more than one, and re-painting textures by hand is
+    not something to do per TV, so the albedo is tinted in the shader instead: the pattern stays, the colour
+    moves. Cheap, and it renders identically on every run.
+    """
+    spec = VARIANTS.get(variant)
+    if not spec or variant == "tabby":
+        return
+    hue, sat, val, cast = spec
+    for m in bpy.data.materials:
+        if not m.use_nodes:
+            continue
+        nt = m.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            continue
+        base = bsdf.inputs["Base Color"]
+        if not base.is_linked:
+            # untextured material: just set the colour
+            base.default_value = (*(cast or (0.5, 0.5, 0.5)), 1.0)
+            continue
+        src = base.links[0].from_socket
+        hs = nt.nodes.new("ShaderNodeHueSaturation")
+        hs.inputs["Hue"].default_value = hue
+        hs.inputs["Saturation"].default_value = sat
+        hs.inputs["Value"].default_value = val
+        nt.links.new(src, hs.inputs["Color"])
+        if cast:
+            mix = nt.nodes.new("ShaderNodeMixRGB")
+            mix.blend_type = "MULTIPLY"
+            mix.inputs["Fac"].default_value = 0.75
+            mix.inputs["Color2"].default_value = (*cast, 1.0)
+            nt.links.new(hs.outputs["Color"], mix.inputs["Color1"])
+            nt.links.new(mix.outputs["Color"], base)
+        else:
+            nt.links.new(hs.outputs["Color"], base)
 
 
 def build_room(mn, size):
@@ -203,6 +298,9 @@ def main():
     s_len = max(size.x, size.z)
     print(f"ANIMAL {size.x:.2f} x {size.y:.2f} x {size.z:.2f}")
 
+    if a.variant:
+        apply_variant(a.variant)
+        print("VARIANT", a.variant)
     build_room(mn, size)
 
     world = bpy.data.worlds.new("Room")
@@ -215,9 +313,11 @@ def main():
     cam = bpy.data.objects.new("Cam", cam_data)
     scene.collection.objects.link(cam)
     scene.camera = cam
-    dist = s_len * 6.6
-    cam.location = (center.x + dist * 0.26, center.y - dist * 0.94, center.z + s_len * 0.72)
-    target = center + Vector((0, 0, s_len * 0.12))
+    # Straight on, the animal at the centre of the frame. The first pass shot from 0.26*len to the right and
+    # aimed above the body, which put the cat noticeably off-centre - exactly what was reported.
+    dist = s_len * 6.2
+    cam.location = (center.x, center.y - dist, center.z + s_len * 0.34)
+    target = center + Vector((0, 0, s_len * 0.02))
     cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
     cam_data.lens = 55
     cam_data.dof.use_dof = True
@@ -258,20 +358,55 @@ def main():
         plan = []
         for spec in a.clips.split(","):
             n, _, c = spec.partition(":")
-            plan.append((n, int(c)))
+            # a bare "walk:12" still travels, so a quick test shows motion rather than a treadmill
+            trav = (0.0, -0.72) if n == "walk" else (0.62, 0.10) if n == "run" else None
+            plan.append((n, int(c), trav))
 
-    for name, frames in plan:
+    # Every clip in this pack is authored in place (measured: dx = dy = 0 across walk and run). A cat that only
+    # ever walks on the spot is the "no interaction" complaint, so travel is driven here instead: the clip loops
+    # on its own keys while the armature root is carried along a straight line, and the body is turned to face
+    # the way it is going. That is the same split a game engine makes - animation on the bones, motion on the root.
+    idx = 0
+    for name, frames, travel in plan:
+        idx += 1
         act = bpy.data.actions.get(name)
         if act is None:
             print("MISSING CLIP", name)
             continue
-        arm.animation_data.action = act
-        out = os.path.join(a.out, name)
+        x0, x1 = travel if travel else (None, None)
+        if x0 is not None:
+            moving = act.copy()
+            moving.name = "%s_move_%d" % (name, idx)
+            arm.animation_data.action = moving
+            for fc in fcurves_of(moving):
+                if fc.data_path.startswith("pose.bones"):
+                    if not any(m.type == "CYCLES" for m in fc.modifiers):
+                        fc.modifiers.new("CYCLES")
+            base_z = arm.location.z
+            arm.location = (x0, arm.location.y, base_z)
+            arm.keyframe_insert("location", frame=0, group="Travel")
+            arm.location = (x1, arm.location.y, base_z)
+            arm.keyframe_insert("location", frame=frames - 1, group="Travel")
+            for fc in fcurves_of(moving):
+                if fc.data_path == "location":
+                    for kp in fc.keyframe_points:
+                        kp.interpolation = "LINEAR"
+            # Face the direction of travel: the pack faces -Y, so a +X move is a -90 deg yaw.
+            # rotation_mode must be XYZ first - the GLB imports as QUATERNION, and setting euler on a
+            # quaternion-mode object is silently ignored (the first attempt walked sideways, facing the camera).
+            arm.rotation_mode = "XYZ"
+            arm.rotation_euler = (0, 0, math.radians(-90 if x1 > x0 else 90))
+        else:
+            arm.animation_data.action = act
+            arm.location = (0, arm.location.y, arm.location.z)
+            arm.rotation_mode = "XYZ"
+            arm.rotation_euler = (0, 0, 0)
+        out = os.path.join(a.out, "%02d_%s" % (idx, name))
         os.makedirs(out, exist_ok=True)
         scene.frame_start = 0
         scene.frame_end = frames - 1
         scene.render.filepath = os.path.join(out, "f_")
-        print("RENDER", name, frames)
+        print("RENDER", idx, name, frames, "travel", travel)
         bpy.ops.render.render(animation=True)
     print("ALL_DONE")
 

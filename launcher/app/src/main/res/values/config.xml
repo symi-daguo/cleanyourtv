@@ -591,6 +591,11 @@
          with nothing to play the layer is never attached, so this costs nothing. -->
     <bool name="video_wallpaper">true</bool>
 
+    <!-- Pin one clip instead of rotating through videos/: the file name only, e.g. cat-day.mp4.
+         Empty keeps the rotation. A rendered animal theme is fixed content, so this is how the theme says which
+         one it is; push-videos.sh and the phone page both write into the same folder. -->
+    <string name="video_file" translatable="false"></string>
+
     <!-- A living pond behind Home, drawn in code: koi, moving caustics, a ripple and food on the remote.
          Takes precedence over video_wallpaper when both are on. Costs a few hundred KB of geometry, no
          decoders and no WebView - see PondLayer.java for why it is drawn rather than played. -->

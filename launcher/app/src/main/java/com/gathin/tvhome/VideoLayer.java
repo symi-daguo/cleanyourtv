@@ -90,9 +90,10 @@ final class VideoLayer implements SurfaceHolder.Callback, TextureView.SurfaceTex
      * @param onExhausted  run when every clip has failed and the layer has given up.
      */
     static VideoLayer attach(Context ctx, FrameLayout root, int index, String key, boolean on, int dim, int minutes,
-                             boolean useTexture, Runnable onFirstFrame, Runnable onExhausted, Runnable onPlaybackFailed) {
+                             boolean useTexture, String onlyFile, Runnable onFirstFrame, Runnable onExhausted,
+                             Runnable onPlaybackFailed) {
         if (!on) return null;
-        List<File> files = videos(ctx);
+        List<File> files = videos(ctx, onlyFile);
         if (files.isEmpty()) return null;
         return new VideoLayer(ctx, root, index, files, dim, Math.max(1, minutes) * 60_000L, useTexture,
                 onFirstFrame, onExhausted, onPlaybackFailed);
@@ -100,10 +101,31 @@ final class VideoLayer implements SurfaceHolder.Callback, TextureView.SurfaceTex
 
     /** The clips: the theme folder's videos/ first, the app's own folder when the theme folder is not there. */
     static List<File> videos(Context ctx) {
+        return videos(ctx, null);
+    }
+
+    /**
+     * The clips to rotate through, or just one when the owner pinned a file.
+     *
+     * <p>Pinning exists for rendered themes: an animal loop is a fixed piece of content, so "which animal" is
+     * answered by naming the file in video_file rather than by whatever happens to sort first in the folder.
+     */
+    static List<File> videos(Context ctx, String only) {
         List<File> list = new ArrayList<>();
         collect(ctx.getExternalFilesDir(null), list);
         if (list.isEmpty()) collect(ctx.getFilesDir(), list);
         Collections.sort(list);
+        if (only != null && !only.trim().isEmpty()) {
+            String want = only.trim();
+            List<File> picked = new ArrayList<>();
+            for (File f : list) {
+                if (f.getName().equalsIgnoreCase(want)) {
+                    picked.add(f);
+                    break;
+                }
+            }
+            if (!picked.isEmpty()) return picked;
+        }
         return list;
     }
 

@@ -534,7 +534,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         } else {
             videoLayer = VideoLayer.attach(this, root, root.getChildCount() - beforeWallpaper,
                     "video_wallpaper", cfg.videoWallpaper, cfg.videoDim, cfg.videoRotationMinutes,
-                    cfg.videoTextureView,
+                    cfg.videoTextureView, cfg.videoFile,
                     () -> {
                         wallpaperPlayer.releasePicture();
                         wallpaperPlayer.setMotionBlocked(true);
