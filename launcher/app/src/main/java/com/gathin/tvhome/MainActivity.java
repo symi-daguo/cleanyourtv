@@ -147,6 +147,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private WallpaperPlayer wallpaperPlayer;
     /** A muted landscape video behind Home (config.xml video_wallpaper); null when off or there are no clips. */
     private VideoLayer videoLayer;
+    private PondLayer pondLayer;
     /** The theme's background colour, kept aside while a video layer holds the root's background. */
     private int backgroundColor;
     private GlassView glass;
@@ -521,20 +522,29 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // Above the still picture (which stays on screen until the first video frame), below the UI. The layer
         // is a SurfaceView: its surface sits behind this window, so the window must leave its own pixels
         // transparent there - one opaque background fill over the whole root and the video is invisible.
-        videoLayer = VideoLayer.attach(this, root, root.getChildCount() - beforeWallpaper,
-                "video_wallpaper", cfg.videoWallpaper, cfg.videoDim, cfg.videoRotationMinutes,
-                cfg.videoTextureView,
-                () -> {
-                    wallpaperPlayer.releasePicture();
-                    wallpaperPlayer.setMotionBlocked(true);
-                },
-                this::videoGaveUp, wallpaperPlayer::restorePicture);
-        if (videoLayer != null) {
-            root.setBackground(null);
-            backgroundColor = cfg.backgroundColor;   // kept for the day the layer gives up
+        // A moving background replaces the still picture, and only one of them: the pond is drawn by hand and
+        // needs no decoder, so when both are configured the pond wins and the video never opens its player.
+        pondLayer = PondLayer.attach(this, root, root.getChildCount() - beforeWallpaper, cfg.pondWallpaper);
+        if (pondLayer != null) {
+            root.setBackground(null);   // a SurfaceView is composited behind the window: the window must show through
+            backgroundColor = cfg.backgroundColor;
+            wallpaperPlayer.setMotionBlocked(true);
+        } else {
+            videoLayer = VideoLayer.attach(this, root, root.getChildCount() - beforeWallpaper,
+                    "video_wallpaper", cfg.videoWallpaper, cfg.videoDim, cfg.videoRotationMinutes,
+                    cfg.videoTextureView,
+                    () -> {
+                        wallpaperPlayer.releasePicture();
+                        wallpaperPlayer.setMotionBlocked(true);
+                    },
+                    this::videoGaveUp, wallpaperPlayer::restorePicture);
+            if (videoLayer != null) {
+                root.setBackground(null);
+                backgroundColor = cfg.backgroundColor;   // kept for the day the layer gives up
+            }
+            // The video covers the picture: the drift under it would only burn frames.
+            wallpaperPlayer.setMotionBlocked(videoLayer != null);
         }
-        // The video covers the picture: the drift under it would only burn frames.
-        wallpaperPlayer.setMotionBlocked(videoLayer != null);
         sky = findViewById(R.id.sky);
         sky.setIntensity(cfg.skyIntensity);
         glass = findViewById(R.id.glass);
@@ -1482,6 +1492,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     public boolean dispatchKeyEvent(KeyEvent event) {
         // A real key, not onUserInteraction: that also runs when the firmware starts Live TV over Home at power-on.
         if (event.getAction() == KeyEvent.ACTION_DOWN) HomeKeyService.keyOnHome();
+        // The pond watches the remote but never swallows a key: the fish follow the direction pressed and the
+        // food lands where the viewer is pointing, while focus navigation carries on exactly as before.
+        if (pondLayer != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            switch (event.getKeyCode()) {
+                case KeyEvent.KEYCODE_DPAD_UP: pondLayer.steer(0, -1); break;
+                case KeyEvent.KEYCODE_DPAD_DOWN: pondLayer.steer(0, 1); break;
+                case KeyEvent.KEYCODE_DPAD_LEFT: pondLayer.steer(-1, 0); break;
+                case KeyEvent.KEYCODE_DPAD_RIGHT: pondLayer.steer(1, 0); break;
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER: pondLayer.scatter(); break;
+                default: break;
+            }
+        }
         if (homeIgnoreChannelKeys && RemoteKeys.isChannelKey(event.getKeyCode())) return true;
         // Vendor keys (TCL Netflix button, 4062) never reach the key services, only the focused window, so their
         // "hold:" entries run here too or nowhere. Only while resumed: onPause releases Home's holds, and a DOWN

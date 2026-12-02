@@ -586,6 +586,11 @@
          with nothing to play the layer is never attached, so this costs nothing. -->
     <bool name="video_wallpaper">true</bool>
 
+    <!-- A living pond behind Home, drawn in code: koi, moving caustics, a ripple and food on the remote.
+         Takes precedence over video_wallpaper when both are on. Costs a few hundred KB of geometry, no
+         decoders and no WebView - see PondLayer.java for why it is drawn rather than played. -->
+    <bool name="pond_wallpaper">false</bool>
+
     <!-- How dark the video is behind the grid, 0-90. -->
     <integer name="video_dim">0</integer>
 
