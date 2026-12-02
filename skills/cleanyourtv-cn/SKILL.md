@@ -315,45 +315,83 @@ Mixkit 的许可覆盖个人与商用，但不允许再分发原始文件，所�
 
 有外部存储的机器：`config.json` 写 `{"text_color_auto": true}`，不用重装。
 
-**3D 动物主题：会眨眼、会坐会睡会吃的猫（预渲染视频）**
+**3D 动物主题：把一只猫过成完整的一天（预渲染视频，可复用到其他动物）**
 
-不在电视上跑 3D 引擎（Filament 要 2–4MB 库 + GPU 蒙皮，海信 GL 驱动抛 0x500），
-改成**工作站用 Blender 渲染成 1080p 循环视频，走现有视频壁纸播放**。电视只吃一个它本来就有的解码器。
+不在电视上跑 3D 引擎（Filament 要 2–4MB 库 + GPU 蒙皮，海信 GL 驱动本来就抛 0x500）。
+**在工作站用 Blender 渲染成 1080p 循环视频，走现有视频壁纸播放**——电视只吃一个它本来就有的解码器。
 
-**模型：Vuena「Low Poly Cat」，CC0 1.0（公开领域，免署名可商用）**
-`https://github.com/Vuena/free-low-poly-animals-cc0`（cat / fox / owl，GLB + FBX）
-9,640 面、**2048px painted albedo 贴图**、19 骨骼、**12 个动作**：idle / idle_alt / walk / run / jump /
-eat / sit / sleep / attack / call / hit / death，**眼睛会眨、下颚有 Jaw 骨能张嘴**。
+### 资源与授权（商用安全）
 
-> 早前试过 Quaternius 的 Animal Pack（也是 CC0），但它**没有贴图、没有眼睛、只有 1 个 idle**，
-> 渲染出来就是会动的白模，效果不合格。换 Vuena 后才有皮毛、表情和真正的动作。
+**Vuena「free-low-poly-animals-cc0」** — `https://github.com/Vuena/free-low-poly-animals-cc0`
+许可证 **CC0 1.0 Universal（公有领域）**：放弃全部著作权，**可商用、可修改、免署名**。
+仓库内含 CC0 原文（本项目另存 `assets/animal/LICENSE-CC0-vuena.txt`）。cat / fox / owl 三个 GLB + FBX。
+
+模型规格：约 9,600 面、**2048px painted albedo + ORM（嵌在 GLB 里）**、19 骨骼、
+**12 个 30fps 动作**（原地、1 单位 = 1 米、身长约 0.4 米）、**眨眼骨 + 下颚 Jaw 骨**。
+
+> 早前试的 Quaternius Animal Pack 同为 CC0，但**无贴图、无眼、只有 1 个 idle**，渲染出来是会动的白模，
+> 不合格。**"免费"不等于"能用"——必须看有没有贴图和动作库。**
+
+### 12 个动作 → 猫的一天
+
+| 动作 | 帧 | 用在哪 |
+|---|---|---|
+| sleep | 72 | 睡着开场 |
+| idle | 48 | 醒来 |
+| call | 38 | 喵喵叫讨食 |
+| walk | 19 | 走向食盆 |
+| eat | 72 | 吃东西 |
+| sit | 48 | 坐着 |
+| idle_alt | 58 | 换姿势/舔毛 |
+| walk | 19 | 走开 |
+| jump | 32 | 跳上跳下 |
+| attack | 29 | **扑玩具**（不当攻击用） |
+| run | 13 | 追跑 |
+| sit | 48 | 收尾回睡 |
+
+合计 **496 帧 = 16.5 秒**，长到看不出循环。`hit` / `death` 故意不用——家庭电视不需要。
+
+### 完整流程（换动物只改一个参数）
 
 ```bash
-# 1) 取模型（942 KB，贴图已嵌在 GLB 里）
+# 1) 取模型（942 KB，贴图已嵌入）
 curl -L -o cat.glb https://raw.githubusercontent.com/Vuena/free-low-poly-animals-cc0/main/GLB/animal_cat.glb
-# 2) 渲染「猫的一天」四段（idle 48 / sit 48 / sleep 72 / eat 72 帧，共 240 帧 = 8 秒）
-/Applications/Blender.app/Contents/MacOS/Blender --background \
-  --python skills/cleanyourtv-cn/scripts/render-cat-life.py -- --glb cat.glb --out /tmp/catlife
-# 3) 拼接（各段保持自己的时长，动作切换才像"猫自己想换姿势"而不是硬切）
-ffmpeg -y -framerate 30 -i /tmp/catlife/idle/f_%04d.png -framerate 30 -i /tmp/catlife/sit/f_%04d.png \
-  -framerate 30 -i /tmp/catlife/sleep/f_%04d.png -framerate 30 -i /tmp/catlife/eat/f_%04d.png \
-  -filter_complex "[0:v][1:v][2:v][3:v]concat=n=4:v=1[o]" -map "[o]" \
-  -c:v libx264 -profile:v main -level 4.0 -pix_fmt yuv420p -crf 21 -movflags +faststart /tmp/catlife/cat-life.mp4
+#    fox  -> animal_fox.glb      owl -> animal_owl.glb
+
+# 2) 渲染 12 段（EEVEE，496 帧约 18 分钟）
+Blender --background --python skills/cleanyourtv-cn/scripts/render-animal-day.py -- \
+  --glb cat.glb --out /tmp/catday
+
+# 3) 拼接（每段保留自己的时长，动作切换才像"它自己想换姿势"）
+#    用 Python 调 ffmpeg 生成 concat 表达式，见脚本末尾注释
+
 # 4) 推到电视
-bash skills/cleanyourtv-cn/scripts/push-videos.sh <电视IP> /tmp/catlife/cat-life.mp4
+bash skills/cleanyourtv-cn/scripts/push-videos.sh <电视IP> /tmp/catday/cat-day.mp4
 ```
 
-场景（脚本里已搭好）：木纹地板 + 墙 + 地毯 + 一盆绿植 + 一个小球；三点光（窗外暖阳 / 冷补光 / 轮廓光）；
-60mm f/2.0 景深，猫落在画面下半部，右上留给图标。
+### 场景（"家的温馨"由这些堆出来）
 
-**踩过的坑**（都写进脚本了）：GLB 会额外导入一个 Icosphere 和第二级 LOD，必须删掉否则相机对错目标；
-贴图嵌在 GLB 里不用接线，**渲染出黑猫就是贴图没加载**而不是灯光问题；模型 1 单位 = 1 米、
-猫身长约 0.4 米，所以灯光瓦数才合理。
+木纹地板（Noise 驱动色差）、墙、**窗户（发光面 + 窗框 + 两侧窗帘）**、**书架 + 一排彩色书**、
+**地灯（杆 + 发光球）**、绿植、地上的小球。三点光：窗侧暖主光、相机侧冷补光、暖轮廓光。
+55mm f/2.0，猫在画面中下部，右上是留白。
 
-成品：`assets/animal/cat-life-1080p.mp4`（440 KB，8 秒，240 帧）。海信实测 25.4MB、0 崩溃、0 视频错误，
-两张隔 6 秒的截图姿态不同（低头 → 抬头），确认在动。
+### 六个坑（每一个都烧掉一次渲染）
 
-**能力边界**：这是"可爱 3D"不是"照片级写实"。要毛发质感得换高模 + 毛发系统，渲染从 4 分钟涨到几十分钟。
+1. **GLB 会额外导入一个 `Icosphere` 和第二级 `LOD1`** —— 不删掉，相机就对错目标
+2. **贴图嵌在 GLB 里**，所以渲染出黑猫 = 贴图没加载，**不是**灯光问题
+3. **`.blend` 自带 `resolution_percentage = 50`** —— 设了 1920 也只会输出 960×540
+4. **Quaternius 的模型是 5.7 单位长（≈5.7 米）**，按小模型配光会渲染出纯黑剪影；Vuena 是 1 单位 = 1 米
+5. **窗户发光强度**：3.2 会过曝成一团白，0.9 变成磨砂玻璃，**2.2** 才像外面有太阳
+6. **书架和书要共用同一 z 底面**，否则书会悬空 40cm
+
+### 成品与验证
+
+`assets/animal/cat-day-1080p.mp4`（932 KB / 496 帧 / 16.5 秒）。
+海信实测：**23.8 MB**、0 崩溃、0 视频错误；隔 5 秒三帧画面差异 3.27% / 3.09%，确认在做不同动作。
+
+### 边界
+
+这是"可爱 3D"，不是照片级写实。要毛发质感得换高模 + 毛发系统，渲染从 18 分钟涨到几小时。
 
 **活的池塘背景（`pond_wallpaper`，默认关；两种主题）**
 
