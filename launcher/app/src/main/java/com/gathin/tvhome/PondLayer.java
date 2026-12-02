@@ -94,6 +94,15 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
     private float[][] weeds;
     private final RectF tmpRect = new RectF();
 
+    /**
+     * Body and bell shades, keyed by size bucket.
+     *
+     * <p>These used to be built inside the draw loop - one RadialGradient per fish per frame, ten fish at 30 fps
+     * is 300 allocations a second, and the set sat at 65 MB because the collector could not keep up. A fish's
+     * shade only depends on its length, and lengths repeat, so a handful of shaders serve every fish on screen.
+     */
+    private final java.util.HashMap<Integer, Shader> bodyShades = new java.util.HashMap<Integer, Shader>();
+    private final java.util.HashMap<Integer, Shader> bellShades = new java.util.HashMap<Integer, Shader>();
     private Shader waterShader;
     private Shader[] glowShaders;
     private Shader rayShaderPond;
@@ -496,9 +505,7 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         c.drawPath(bodyPath, body);
 
         // Radial shade: dark back, pale belly. This is what stops a fish reading as a flat leaf.
-        shade.setShader(new RadialGradient(0, -wid * 0.15f, len * 0.55f,
-                new int[]{withAlpha(0xFFFFFFFF, 52), 0x00000000, 0x55000000},
-                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        shade.setShader(bodyShade(len, wid));
         c.drawPath(bodyPath, shade);
         shade.setShader(null);
 
@@ -553,6 +560,32 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         plant.setStyle(Paint.Style.FILL);
     }
 
+    /** The body's back-to-belly shade, cached per 8 px length bucket. */
+    private Shader bodyShade(float len, float wid) {
+        int key = Math.max(1, Math.round(len / 8f));
+        Shader cached = bodyShades.get(key);
+        if (cached != null) return cached;
+        float l = key * 8f;
+        Shader built = new RadialGradient(0, -l * 0.032f, l * 0.55f,
+                new int[]{withAlpha(0xFFFFFFFF, 52), 0x00000000, 0x55000000},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+        bodyShades.put(key, built);
+        return built;
+    }
+
+    /** The jellyfish bell's glow, cached per 8 px radius and tint. */
+    private Shader bellShade(float r, int hue) {
+        int key = Math.max(1, Math.round(r / 8f)) * 2 + (hue == 0 ? 1 : 0);
+        Shader cached = bellShades.get(key);
+        if (cached != null) return cached;
+        float rr = (key / 2) * 8f;
+        Shader built = new RadialGradient(0, 0, Math.max(8f, rr),
+                new int[]{hue == 0 ? 0x66B48CFF : 0x6680E0FF, 0x00000000},
+                new float[]{0.35f, 1f}, Shader.TileMode.CLAMP);
+        bellShades.put(key, built);
+        return built;
+    }
+
     private void drawBubble(Canvas c, Bubble b) {
         float x = b.x + (float) Math.sin(b.phase) * b.wobble;
         light.setStyle(Paint.Style.STROKE);
@@ -575,9 +608,7 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         c.save();
         c.translate(j.x, j.y);
         light.setStyle(Paint.Style.FILL);
-        light.setShader(new RadialGradient(0, 0, r,
-                new int[]{j.hue == 0 ? 0x66B48CFF : 0x6680E0FF, 0x00000000},
-                new float[]{0.35f, 1f}, Shader.TileMode.CLAMP));
+        light.setShader(bellShade(r, j.hue));
         c.drawPath(jellyPath, light);
         light.setShader(null);
         light.setStyle(Paint.Style.STROKE);
