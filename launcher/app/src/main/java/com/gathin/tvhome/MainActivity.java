@@ -525,7 +525,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // transparent there - one opaque background fill over the whole root and the video is invisible.
         // A moving background replaces the still picture, and only one of them: the pond is drawn by hand and
         // needs no decoder, so when both are configured the pond wins and the video never opens its player.
-        pondLayer = PondLayer.attach(this, root, root.getChildCount() - beforeWallpaper, cfg.pondWallpaper);
+        pondLayer = PondLayer.attach(this, root, root.getChildCount() - beforeWallpaper, cfg.pondWallpaper,
+                "deep".equalsIgnoreCase(cfg.pondTheme) ? PondLayer.THEME_DEEP : PondLayer.THEME_POND);
         if (pondLayer != null) {
             root.setBackground(null);   // a SurfaceView is composited behind the window: the window must show through
             backgroundColor = cfg.backgroundColor;

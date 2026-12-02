@@ -596,6 +596,10 @@
          decoders and no WebView - see PondLayer.java for why it is drawn rather than played. -->
     <bool name="pond_wallpaper">false</bool>
 
+    <!-- Which water: "pond" is a warm shallow pond with koi and lily pads, "deep" is cold open water at dusk with
+         jellyfish, plankton and light shafts. A theme's config.json can override it. -->
+    <string name="pond_theme" translatable="false">pond</string>
+
     <!-- How dark the video is behind the grid, 0-90. -->
     <integer name="video_dim">0</integer>
 

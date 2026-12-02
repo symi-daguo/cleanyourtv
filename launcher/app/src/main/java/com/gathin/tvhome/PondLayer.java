@@ -21,77 +21,93 @@ import java.util.ArrayList;
 import java.util.Random;
 
 /**
- * A living pond behind Home: koi drifting, light caustics crossing the water, a ripple and a scatter of food
- * when the remote is used.
+ * A living body of water behind Home, drawn by hand: koi at three depths, light shafts from the surface, bubbles,
+ * plants, and a second look altogether for deep water - jellyfish, drifting plankton.
  *
- * <p>Everything is drawn in code with Path and Paint - no picture files, no decoders, no WebView. That is the
- * whole point of this implementation against the web-rendered pond it takes its idea from: a WebView on a
- * 1-2 GB TV costs 40-60 MB before the first frame, and the Canvas2D artwork it brings is 10 MB of JPEG that has
- * to sit in heap as a bitmap. Here the water is two shaders, the plants are Paths built once, and each koi is a
- * body Path plus a tail that swings; the added heap is a few hundred kilobytes of geometry.
- *
- * <p>A SurfaceView, for the same reason the video wallpaper uses one: the surface is composited by the display
- * hardware, so the window does not have to redraw and ship a 1920x1080 buffer through the GPU every frame. The
- * draw thread owns the canvas and runs at a fixed 30 frames a second - a background does not need 60.
+ * <p>Why not a 3D engine with glTF models and skeletal animation: Filament is the right tool on a device with a
+ * working GL ES 3.0 driver, and it costs 2-4 MB of library plus model and texture data, with skinning on the GPU.
+ * The sets this fork is verified on are an Android 6 VIDAA whose GL driver already throws 0x500 and a 1-2 GB
+ * Android 9 box. What buys more of the "real" here is layering, not polygons: a body whose spine carries a
+ * travelling sine (the motion a bone chain gives), a radial shade that reads as a round fish rather than a flat
+ * leaf, depth by size/alpha/speed, light shafts, and a foreground plane of bubbles. All geometry and shaders - a
+ * few hundred KB, no decoders, no textures.
  */
 final class PondLayer implements SurfaceHolder.Callback, Runnable {
 
     private static final String TAG = "TvHome.Pond";
-    private static final int TARGET_MS = 33;          // 30 fps: enough for a slow pond, half the CPU of 60
-    private static final int KOI = 7;
+    private static final int TARGET_MS = 33;          // 30 fps: half the CPU of 60, enough for slow water
+    private static final int KOI = 8;
+    private static final int BUBBLES = 14;
+    private static final int MOTES = 26;
 
-    /** One koi: where it is, where it is heading, and the phase of its tail beat. */
+    /** Two looks: a warm shallow pond, or cold open water at dusk. */
+    static final int THEME_POND = 0;
+    static final int THEME_DEEP = 1;
+
+    /** A fish. Depth 0.55 is far (small, dim, slow), 1.0 is close. */
     private static final class Koi {
-        float x, y, vx, vy, angle, speed;
+        float x, y, angle, speed;
         float tailPhase, bodyLength, bodyWidth;
-        int hue;            // 0 red-white, 1 orange, 2 black, 3 gold, 4 white
-        boolean scared;
+        int hue;
+        int kind;           // 0 koi (long), 1 goldfish (round), 2 angelfish (tall), 3 fry (slim)
+        float depth;
     }
 
-    private static final class Ripple {
-        float x, y, radius, life;
+    private static final class Bubble {
+        float x, y, radius, rise, wobble, phase;
     }
 
-    private static final class Food {
-        float x, y, life;
+    private static final class Mote {
+        float x, y, r, phase, drift;
+    }
+
+    /** A jellyfish: bell plus trailing arms, deep water only. */
+    private static final class Jelly {
+        float x, y, r, phase, rise;
+        int hue;
     }
 
     private final SurfaceView view;
     private final Thread thread;
     private final Random random = new Random(20261202L);
+    private final int theme;
     private final ArrayList<Koi> koi = new ArrayList<Koi>();
-    private final ArrayList<Ripple> ripples = new ArrayList<Ripple>();
-    private final ArrayList<Food> food = new ArrayList<Food>();
+    private final ArrayList<Bubble> bubbles = new ArrayList<Bubble>();
+    private final ArrayList<Mote> motes = new ArrayList<Mote>();
+    private final ArrayList<Jelly> jellies = new ArrayList<Jelly>();
 
     private final Paint water = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint caustic = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint fishBody = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint fishFin = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint fishEye = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint ripplePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint foodPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint body = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shade = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fin = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint eye = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint light = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint plant = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final Path bodyPath = new Path();
     private final Path tailPath = new Path();
+    private final Path rayPath = new Path();
     private final Path plantPath = new Path();
+    private final Path jellyPath = new Path();
     private final RectF tmpRect = new RectF();
 
     private Shader waterShader;
-    private Shader[] causticShaders;
+    private Shader[] glowShaders;
+    private Shader rayShaderPond;
+    private Shader rayShaderDeep;
+    private Shader shimmerPond;
+    private Shader shimmerDeep;
     private int width, height;
     private volatile boolean running;
     private long startedAt;
     private long lastFrameAt;
-
-    /** Food target: where the viewer pointed. Every koi converges on it while it lasts. */
     private float foodX = -1f, foodY = -1f;
 
-    private PondLayer(Context ctx) {
+    private PondLayer(Context ctx, int theme) {
+        this.theme = theme;
         view = new SurfaceView(ctx);
-        // Behind the window, as the video layer does it. A SurfaceView composites as its own layer and costs no
-        // texture upload per frame: measured on the Xiaomi box, this holds 60.7 MB against a TextureView's 86.8 MB
-        // for the same pond, so the cheaper of the two wins as long as the tiles keep drawing on top - they do.
+        // A surface composites as its own layer and costs no per-frame texture upload. Measured against a
+        // TextureView on the Xiaomi box: 60.3 MB against 86.8 MB for the same scene.
         view.setZOrderOnTop(false);
         view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         view.getHolder().addCallback(this);
@@ -99,10 +115,9 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         thread.setDaemon(true);
     }
 
-    /** Adds the layer to Home when {@code pond_wallpaper} is on; null otherwise. */
-    static PondLayer attach(Context ctx, FrameLayout root, int index, boolean on) {
+    static PondLayer attach(Context ctx, FrameLayout root, int index, boolean on, int theme) {
         if (!on) return null;
-        PondLayer layer = new PondLayer(ctx);
+        PondLayer layer = new PondLayer(ctx, theme);
         root.addView(layer.view, Math.max(0, index), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         return layer;
@@ -111,6 +126,10 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
     void stop() {
         running = false;
         thread.interrupt();
+    }
+
+    private boolean deep() {
+        return theme == THEME_DEEP;
     }
 
     // ---- surface ----
@@ -130,7 +149,7 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         width = w;
         height = h;
         buildScenery();
-        seedKoi();
+        seedAll();
     }
 
     @Override
@@ -138,44 +157,100 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         running = false;
     }
 
-    /** Shaders and plant paths, built once per surface size rather than every frame. */
+    /** Gradients and plant paths, built once per surface size. Close stops, so the fall reads smooth, not banded. */
     private void buildScenery() {
-        // Steep steps between four stops read as bands across a 1080p panel; these four are close enough that
-        // the water falls off smoothly from the lit surface to the dark bottom.
-        waterShader = new LinearGradient(0, 0, 0, height,
-                new int[]{0xFF0C3C46, 0xFF104B52, 0xFF0C3F48, 0xFF06202A},
-                new float[]{0f, 0.30f, 0.68f, 1f}, Shader.TileMode.CLAMP);
-        causticShaders = new Shader[4];
-        int[] tints = {0x2A3FD0D8, 0x2433BFC8, 0x1E5FD4CC, 0x1A2FA8B8};
-        for (int i = 0; i < causticShaders.length; i++) {
-            float r = Math.max(width, height) * (0.22f + i * 0.06f);
-            causticShaders[i] = new RadialGradient(0, 0, r,
+        if (deep()) {
+            waterShader = new LinearGradient(0, 0, 0, height,
+                    new int[]{0xFF0A2438, 0xFF08202F, 0xFF051520, 0xFF01080E},
+                    new float[]{0f, 0.32f, 0.68f, 1f}, Shader.TileMode.CLAMP);
+        } else {
+            waterShader = new LinearGradient(0, 0, 0, height,
+                    new int[]{0xFF0C3C46, 0xFF104B52, 0xFF0C3F48, 0xFF06202A},
+                    new float[]{0f, 0.30f, 0.68f, 1f}, Shader.TileMode.CLAMP);
+        }
+        int[] pondTints = {0x2A3FD0D8, 0x2433BFC8, 0x1E5FD4CC, 0x1A2FA8B8};
+        int[] deepTints = {0x1E2A7EC0, 0x182260A8, 0x14204E88, 0x10183868};
+        int[] tints = deep() ? deepTints : pondTints;
+        glowShaders = new Shader[4];
+        for (int i = 0; i < glowShaders.length; i++) {
+            float r = Math.max(width, height) * (0.24f + i * 0.07f);
+            glowShaders[i] = new RadialGradient(0, 0, r,
                     new int[]{tints[i], 0x00000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
         }
+        // Shafts, shimmer: two shaders each, built here rather than per frame.
+        rayShaderPond = new LinearGradient(0, 0, 0, height,
+                new int[]{0x22FFF4C8, 0x05000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+        rayShaderDeep = new LinearGradient(0, 0, 0, height,
+                new int[]{0x1A8FD8FF, 0x05000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+        shimmerPond = new LinearGradient(0, 0, 0, height * 0.16f,
+                new int[]{0x1EFFFFFF, 0x00000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+        shimmerDeep = new LinearGradient(0, 0, 0, height * 0.16f,
+                new int[]{0x1460C0FF, 0x00000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
         plantPath.reset();
-        // Lily pads and reeds along the bottom edge, drawn once: a pond needs something to swim behind.
-        for (int i = 0; i < 9; i++) {
-            float cx = width * (0.04f + i * 0.115f) + (i % 2 == 0 ? 0 : width * 0.03f);
-            float cy = height * (0.94f + (i % 3) * 0.02f);
-            float r = width * (0.055f + (i % 4) * 0.012f);
-            plantPath.addCircle(cx, cy, r, Path.Direction.CW);
+        if (!deep()) {
+            for (int i = 0; i < 9; i++) {
+                float cx = width * (0.04f + i * 0.115f) + (i % 2 == 0 ? 0 : width * 0.03f);
+                float cy = height * (0.95f + (i % 3) * 0.02f);
+                plantPath.addCircle(cx, cy, width * (0.055f + (i % 4) * 0.012f), Path.Direction.CW);
+            }
         }
     }
 
-    private void seedKoi() {
+    private void seedAll() {
         koi.clear();
-        int[] hues = {0, 1, 0, 2, 3, 4, 1};
+        int[] hues = {0, 1, 0, 2, 3, 4, 1, 0};
         for (int i = 0; i < KOI; i++) {
             Koi k = new Koi();
-            k.x = width * (0.15f + random.nextFloat() * 0.7f);
-            k.y = height * (0.25f + random.nextFloat() * 0.55f);
+            // Three depth bands: far ones smaller, dimmer and slower, which is what gives the picture a bottom.
+            k.depth = 0.55f + (i % 3) * 0.22f;
+            k.x = width * (0.12f + random.nextFloat() * 0.76f);
+            k.y = height * (0.22f + random.nextFloat() * 0.58f);
             k.angle = random.nextFloat() * 360f;
-            k.speed = 18f + random.nextFloat() * 14f;
-            k.bodyLength = height * (0.045f + random.nextFloat() * 0.025f);
-            k.bodyWidth = k.bodyLength * (0.30f + random.nextFloat() * 0.06f);
+            k.speed = (14f + random.nextFloat() * 12f) * k.depth;
+            k.bodyLength = height * (0.042f + random.nextFloat() * 0.028f) * k.depth;
+            k.kind = i % 4;
+            if (k.kind == 1) k.bodyLength *= 0.82f;
+            if (k.kind == 2) k.bodyWidth = k.bodyLength * 0.52f;
+            else if (k.kind == 1) k.bodyWidth = k.bodyLength * 0.48f;
+            else if (k.kind == 3) k.bodyWidth = k.bodyLength * 0.26f;
+            else k.bodyWidth = k.bodyLength * 0.33f;
             k.tailPhase = random.nextFloat() * 6.28f;
             k.hue = hues[i % hues.length];
             koi.add(k);
+        }
+        bubbles.clear();
+        for (int i = 0; i < BUBBLES; i++) {
+            Bubble b = new Bubble();
+            b.x = random.nextFloat() * width;
+            b.y = random.nextFloat() * height;
+            b.radius = height * (0.0022f + random.nextFloat() * 0.005f);
+            b.rise = height * (0.012f + random.nextFloat() * 0.03f);
+            b.wobble = width * (0.002f + random.nextFloat() * 0.006f);
+            b.phase = random.nextFloat() * 6.28f;
+            bubbles.add(b);
+        }
+        motes.clear();
+        for (int i = 0; i < MOTES; i++) {
+            Mote m = new Mote();
+            m.x = random.nextFloat() * width;
+            m.y = random.nextFloat() * height;
+            m.r = height * (0.0012f + random.nextFloat() * 0.0022f);
+            m.phase = random.nextFloat() * 6.28f;
+            m.drift = 0.1f + random.nextFloat() * 0.25f;
+            motes.add(m);
+        }
+        jellies.clear();
+        if (deep()) {
+            for (int i = 0; i < 4; i++) {
+                Jelly j = new Jelly();
+                j.x = width * (0.15f + random.nextFloat() * 0.7f);
+                j.y = height * (0.2f + random.nextFloat() * 0.6f);
+                j.r = height * (0.018f + random.nextFloat() * 0.02f);
+                j.phase = random.nextFloat() * 6.28f;
+                j.rise = height * (0.004f + random.nextFloat() * 0.008f);
+                j.hue = i % 2;
+                jellies.add(j);
+            }
         }
     }
 
@@ -204,67 +279,67 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
                     }
                 }
             }
-            long cost = SystemClock.uptimeMillis() - frameStart;
-            long sleep = TARGET_MS - cost;
+            long sleep = TARGET_MS - (SystemClock.uptimeMillis() - frameStart);
             if (sleep > 0) SystemClock.sleep(sleep);
         }
     }
 
     private void step(float dt) {
-        long now = SystemClock.uptimeMillis() - startedAt;
-        for (int i = ripples.size() - 1; i >= 0; i--) {
-            Ripple r = ripples.get(i);
-            r.radius += dt * height * 0.45f;
-            r.life -= dt * 0.85f;
-            if (r.life <= 0f) ripples.remove(i);
-        }
-        boolean eating = !food.isEmpty();
-        for (int i = food.size() - 1; i >= 0; i--) {
-            Food f = food.get(i);
-            f.life -= dt;
-            if (f.life <= 0f) food.remove(i);
-        }
+        boolean eating = foodX >= 0 && !deep();
         for (Koi k : koi) {
-            // Food wins over wandering: turn toward the nearest crumb, then slow down and nibble.
             if (eating) {
-                Food target = nearest(food, k.x, k.y);
-                if (target != null) {
-                    float want = (float) Math.toDegrees(Math.atan2(target.y - k.y, target.x - k.x));
-                    k.angle = turn(k.angle, want, 90f * dt);
-                    k.speed = Math.min(k.speed + 26f * dt, 58f);
-                }
+                float want = (float) Math.toDegrees(Math.atan2(foodY - k.y, foodX - k.x));
+                k.angle = turn(k.angle, want, (70f + 40f * k.depth) * dt);
+                k.speed = Math.min(k.speed + 30f * dt, 62f * k.depth);
             } else {
-                // No food: drift, and turn away from the edges before they arrive.
-                float margin = height * 0.12f;
+                float margin = height * 0.10f;
                 if (k.x < margin || k.x > width - margin || k.y < margin || k.y > height - margin) {
                     float want = (float) Math.toDegrees(Math.atan2(height / 2f - k.y, width / 2f - k.x));
-                    k.angle = turn(k.angle, want, 55f * dt);
+                    k.angle = turn(k.angle, want, 45f * dt);
                 }
-                k.speed += (22f - k.speed) * dt * 0.7f;
-                if (random.nextFloat() < dt * 0.25f) k.angle += (random.nextFloat() - 0.5f) * 40f;
+                k.speed += (18f * k.depth - k.speed) * dt * 0.8f;
+                if (random.nextFloat() < dt * 0.3f) k.angle += (random.nextFloat() - 0.5f) * 34f;
             }
             double rad = Math.toRadians(k.angle);
             k.x += (float) Math.cos(rad) * k.speed * dt;
             k.y += (float) Math.sin(rad) * k.speed * dt;
-            k.x = clamp(k.x, -k.bodyLength, width + k.bodyLength);
+            k.x = wrap(k.x, -k.bodyLength, width + k.bodyLength);
             k.y = clamp(k.y, -k.bodyLength, height + k.bodyLength);
-            // Tail beats faster when the fish is in a hurry - that is most of the "alive" impression.
-            k.tailPhase += dt * (5.5f + k.speed * 0.10f);
+            // A travelling wave down the spine: what a chain of bones would produce, for the cost of a sine.
+            k.tailPhase += dt * (4.6f + k.speed * 0.09f);
+        }
+        for (Bubble b : bubbles) {
+            b.y -= b.rise * dt;
+            b.phase += dt * 1.6f;
+            if (b.y < -b.radius * 4) {
+                b.y = height + b.radius * 4;
+                b.x = random.nextFloat() * width;
+            }
+        }
+        for (Mote m : motes) {
+            m.y -= m.drift * height * dt * 0.02f;
+            m.phase += dt * 0.7f;
+            if (m.y < 0) {
+                m.y = height;
+                m.x = random.nextFloat() * width;
+            }
+        }
+        for (Jelly j : jellies) {
+            j.y -= j.rise * dt;
+            j.phase += dt * 0.9f;
+            if (j.y < -j.r * 6) {
+                j.y = height + j.r * 4;
+                j.x = random.nextFloat() * width;
+            }
         }
     }
 
-    private static Food nearest(ArrayList<Food> list, float x, float y) {
-        Food best = null;
-        float bestD = Float.MAX_VALUE;
-        for (Food f : list) {
-            float dx = f.x - x, dy = f.y - y;
-            float d = dx * dx + dy * dy;
-            if (d < bestD) {
-                bestD = d;
-                best = f;
-            }
-        }
-        return best;
+    private static float wrap(float v, float lo, float hi) {
+        float span = hi - lo;
+        if (span <= 0) return v;
+        while (v < lo) v += span;
+        while (v > hi) v -= span;
+        return v;
     }
 
     private static float turn(float from, float to, float maxStep) {
@@ -283,132 +358,223 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         long now = SystemClock.uptimeMillis() - startedAt;
         float t = now / 1000f;
 
-        // Water: one shader fill, no per-pixel work of our own.
         water.setShader(waterShader);
         c.drawRect(0, 0, width, height, water);
 
-        // Caustics: four soft discs drifting on different periods, additive-ish over the water.
-        caustic.setShader(null);
-        for (int i = 0; i < causticShaders.length; i++) {
-            float px = width * (0.5f + 0.42f * (float) Math.sin(t * (0.11f + i * 0.03f) + i * 1.7f));
-            float py = height * (0.5f + 0.34f * (float) Math.cos(t * (0.09f + i * 0.04f) + i * 2.3f));
-            caustic.setShader(causticShaders[i]);
+        // Light shafts: wide, soft and leaning, breathing in width. The cheapest thing that makes a flat gradient
+        // read as water with a surface above it.
+        light.setShader(deep() ? rayShaderDeep : rayShaderPond);
+        int rays = deep() ? 3 : 4;
+        for (int i = 0; i < rays; i++) {
+            float baseX = width * (0.12f + i * (0.76f / rays)) + (float) Math.sin(t * 0.13f + i) * width * 0.03f;
+            float lean = width * (0.10f + 0.03f * (i % 2));
+            float halfW = width * (0.035f + 0.012f * (float) Math.sin(t * 0.21f + i * 1.3f));
+            rayPath.reset();
+            rayPath.moveTo(baseX - halfW, 0);
+            rayPath.lineTo(baseX + halfW, 0);
+            rayPath.lineTo(baseX + lean + halfW * 1.7f, height);
+            rayPath.lineTo(baseX + lean - halfW * 1.7f, height);
+            rayPath.close();
+            c.drawPath(rayPath, light);
+        }
+        light.setShader(null);
+
+        // Glow pools on four different periods, so the light never visibly repeats.
+        for (int i = 0; i < glowShaders.length; i++) {
+            float px = width * (0.5f + 0.40f * (float) Math.sin(t * (0.10f + i * 0.03f) + i * 1.7f));
+            float py = height * (0.5f + 0.32f * (float) Math.cos(t * (0.08f + i * 0.04f) + i * 2.3f));
+            light.setShader(glowShaders[i]);
             c.save();
             c.translate(px, py);
-            c.drawCircle(0, 0, Math.max(width, height) * (0.22f + i * 0.06f), caustic);
+            c.drawCircle(0, 0, Math.max(width, height) * (0.24f + i * 0.07f), light);
             c.restore();
         }
-        caustic.setShader(null);
+        light.setShader(null);
 
-        // Ripples: expanding rings, fading out.
-        for (Ripple r : ripples) {
-            int alpha = (int) (110 * Math.max(0f, r.life));
-            ripplePaint.setStyle(Paint.Style.STROKE);
-            ripplePaint.setStrokeWidth(Math.max(2f, height * 0.004f * (1f - r.life * 0.4f)));
-            ripplePaint.setColor(Color.argb(alpha, 210, 245, 255));
-            c.drawCircle(r.x, r.y, r.radius, ripplePaint);
+        if (deep()) for (Jelly j : jellies) drawJelly(c, j);
+
+        // Plankton: the water is never empty.
+        for (Mote m : motes) {
+            int a = (int) (60 + 50 * Math.sin(m.phase));
+            light.setShader(null);
+            light.setColor(Color.argb(Math.max(20, a), deep() ? 150 : 210, deep() ? 220 : 240, 255));
+            light.setStyle(Paint.Style.FILL);
+            c.drawCircle(m.x + (float) Math.sin(m.phase) * width * 0.004f, m.y, m.r, light);
         }
 
-        // Plants along the bottom, behind the fish.
-        plant.setStyle(Paint.Style.FILL);
-        plant.setColor(0x3334A06A);
-        c.drawPath(plantPath, plant);
-
-        // Food crumbs.
-        for (Food f : food) {
-            int alpha = (int) (255 * Math.min(1f, f.life));
-            foodPaint.setColor(Color.argb(alpha, 255, 226, 150));
-            c.drawCircle(f.x, f.y, height * 0.006f, foodPaint);
+        if (!deep()) {
+            plant.setStyle(Paint.Style.FILL);
+            plant.setColor(0x2E34A06A);
+            c.drawPath(plantPath, plant);
         }
 
-        // Koi, far ones first so the nearer fish overlaps them.
-        for (Koi k : koi) drawKoi(c, k, t);
+        // Fish, far band first so nearer ones overlap them.
+        for (int band = 0; band < 3; band++) {
+            for (Koi k : koi) {
+                if (Math.round((k.depth - 0.55f) / 0.22f) == band) drawKoi(c, k);
+            }
+        }
+
+        // Bubbles in front: the foreground plane is what sells the depth.
+        for (Bubble b : bubbles) drawBubble(c, b);
+
+        // Surface shimmer along the top edge.
+        light.setShader(deep() ? shimmerDeep : shimmerPond);
+        c.drawRect(0, 0, width, height * 0.16f, light);
+        light.setShader(null);
     }
 
-    private void drawKoi(Canvas c, Koi k, float t) {
+    private void drawKoi(Canvas c, Koi k) {
         c.save();
         c.translate(k.x, k.y);
         c.rotate(k.angle);
-
         float len = k.bodyLength;
         float wid = k.bodyWidth;
-        float swing = (float) Math.sin(k.tailPhase) * 0.42f;
+        float swing = (float) Math.sin(k.tailPhase) * (0.34f + 0.14f * k.depth);
 
-        // Body: a leaf shape, fat in the middle and pointed at both ends.
-        bodyPath.reset();
-        bodyPath.moveTo(-len * 0.5f, 0);
-        bodyPath.cubicTo(-len * 0.2f, -wid * 0.62f, len * 0.22f, -wid * 0.55f, len * 0.5f, 0);
-        bodyPath.cubicTo(len * 0.22f, wid * 0.55f, -len * 0.2f, wid * 0.62f, -len * 0.5f, 0);
-        bodyPath.close();
-
-        // Tail: two blades hinged at the narrow end, swinging with tailPhase.
+        // Tail behind the body, with a travelling wave so it lags the body the way a real one does.
         tailPath.reset();
-        tailPath.moveTo(-len * 0.46f, 0);
-        tailPath.quadTo(-len * 0.66f, -wid * 0.30f + swing * wid * 0.9f, -len * 0.86f, -wid * 0.52f + swing * wid);
-        tailPath.quadTo(-len * 0.70f, swing * wid * 0.35f, -len * 0.86f, wid * 0.52f + swing * wid);
-        tailPath.quadTo(-len * 0.66f, wid * 0.30f + swing * wid * 0.9f, -len * 0.46f, 0);
+        float tailLen = k.kind == 2 ? 0.95f : k.kind == 1 ? 0.90f : 0.82f;
+        tailPath.moveTo(-len * 0.44f, 0);
+        tailPath.quadTo(-len * 0.62f, -wid * 0.34f + swing * wid * 0.9f, -len * tailLen, -wid * 0.60f + swing * wid * 1.15f);
+        tailPath.quadTo(-len * 0.66f, swing * wid * 0.4f, -len * tailLen, wid * 0.60f + swing * wid * 1.15f);
+        tailPath.quadTo(-len * 0.62f, wid * 0.34f + swing * wid * 0.9f, -len * 0.44f, 0);
         tailPath.close();
+        fin.setStyle(Paint.Style.FILL);
+        fin.setColor(finColor(k.hue, k.depth));
+        c.drawPath(tailPath, fin);
 
-        int body = bodyColor(k.hue);
-        int fin = finColor(k.hue);
-        fishFin.setStyle(Paint.Style.FILL);
-        fishFin.setColor(fin);
-        c.drawPath(tailPath, fishFin);
-
-        // Side fins.
-        fishFin.setColor(withAlpha(fin, 150));
+        // Side (and, for the angelfish, dorsal) fins.
+        fin.setColor(withAlpha(finColor(k.hue, k.depth), 130));
         c.save();
-        c.rotate(-18f);
-        tmpRect.set(-len * 0.16f, wid * 0.30f, len * 0.06f, wid * 0.72f);
-        c.drawOval(tmpRect, fishFin);
+        c.rotate(-16f);
+        tmpRect.set(-len * 0.18f, wid * 0.26f, len * 0.04f, wid * 0.78f);
+        c.drawOval(tmpRect, fin);
         c.restore();
+        if (k.kind == 2) {
+            tmpRect.set(-len * 0.20f, -wid * 0.95f, len * 0.24f, -wid * 0.20f);
+            c.drawOval(tmpRect, fin);
+        }
 
-        fishBody.setStyle(Paint.Style.FILL);
-        fishBody.setColor(body);
-        c.drawPath(bodyPath, fishBody);
+        // Body: two cubics with a spine offset, so the whole fish curves as it swims.
+        float bend = swing * len * 0.06f;
+        bodyPath.reset();
+        bodyPath.moveTo(-len * 0.48f, 0);
+        bodyPath.cubicTo(-len * 0.20f, -wid * 0.66f + bend, len * 0.20f, -wid * 0.58f + bend * 0.4f, len * 0.50f, 0);
+        bodyPath.cubicTo(len * 0.20f, wid * 0.58f + bend * 0.4f, -len * 0.20f, wid * 0.66f + bend, -len * 0.48f, 0);
+        bodyPath.close();
+        body.setStyle(Paint.Style.FILL);
+        body.setColor(bodyColor(k.hue, k.depth));
+        c.drawPath(bodyPath, body);
 
-        // A lighter belly stripe: at this size it is what makes the fish read as a koi rather than a blob.
-        fishBody.setColor(withAlpha(0xFFFFFFFF, 62));
-        c.save();
-        c.scale(0.82f, 0.42f);
-        c.drawPath(bodyPath, fishBody);
-        c.restore();
+        // Radial shade: dark back, pale belly. This is what stops a fish reading as a flat leaf.
+        shade.setShader(new RadialGradient(0, -wid * 0.15f, len * 0.55f,
+                new int[]{withAlpha(0xFFFFFFFF, 52), 0x00000000, 0x55000000},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        c.drawPath(bodyPath, shade);
+        shade.setShader(null);
 
-        // Eye.
-        fishEye.setColor(0xFF102028);
-        c.drawCircle(len * 0.30f, -wid * 0.16f, Math.max(1.6f, wid * 0.10f), fishEye);
-        c.drawCircle(len * 0.30f, wid * 0.16f, Math.max(1.6f, wid * 0.10f), fishEye);
+        if (k.hue == 0) {
+            shade.setColor(withAlpha(0xFFFFFFFF, 150));
+            c.save();
+            c.scale(0.72f, 0.38f);
+            c.drawPath(bodyPath, shade);
+            c.restore();
+        }
+
+        float eyeR = Math.max(1.6f, wid * 0.11f);
+        eye.setColor(0xE0101820);
+        c.drawCircle(len * 0.31f, -wid * 0.17f, eyeR, eye);
+        c.drawCircle(len * 0.31f, wid * 0.17f, eyeR, eye);
+        eye.setColor(0xAAFFFFFF);
+        c.drawCircle(len * 0.31f + eyeR * 0.3f, -wid * 0.17f - eyeR * 0.3f, eyeR * 0.34f, eye);
 
         c.restore();
     }
 
-    private static int bodyColor(int hue) {
-        switch (hue) {
-            case 1: return 0xFFE06A1E;   // orange
-            case 2: return 0xFF1B1F26;   // black
-            case 3: return 0xFFD9A62E;   // gold
-            case 4: return 0xFFF0EDE6;   // white
-            default: return 0xFFE8402E;  // red-and-white
-        }
+    private void drawBubble(Canvas c, Bubble b) {
+        float x = b.x + (float) Math.sin(b.phase) * b.wobble;
+        light.setStyle(Paint.Style.STROKE);
+        light.setStrokeWidth(Math.max(1f, b.radius * 0.45f));
+        light.setColor(deep() ? 0x4460C8FF : 0x55CFEFF5);
+        c.drawCircle(x, b.y, b.radius, light);
+        light.setStyle(Paint.Style.FILL);
+        light.setColor(0x99FFFFFF);
+        c.drawCircle(x - b.radius * 0.32f, b.y - b.radius * 0.34f, b.radius * 0.26f, light);
     }
 
-    private static int finColor(int hue) {
-        switch (hue) {
-            case 1: return 0xFFF0924A;
-            case 2: return 0xFF3A4048;
-            case 3: return 0xFFEBC65C;
-            case 4: return 0xFFFFFFFF;
-            default: return 0xFFF26A55;
+    private void drawJelly(Canvas c, Jelly j) {
+        float pulse = 1f + 0.10f * (float) Math.sin(j.phase);
+        float r = j.r * pulse;
+        jellyPath.reset();
+        tmpRect.set(-r, -r * 0.62f, r, r * 0.62f);
+        jellyPath.addArc(tmpRect, 180f, 180f);
+        jellyPath.quadTo(0, r * 0.30f, -r, -r * 0.02f);
+        jellyPath.close();
+        c.save();
+        c.translate(j.x, j.y);
+        light.setStyle(Paint.Style.FILL);
+        light.setShader(new RadialGradient(0, 0, r,
+                new int[]{j.hue == 0 ? 0x66B48CFF : 0x6680E0FF, 0x00000000},
+                new float[]{0.35f, 1f}, Shader.TileMode.CLAMP));
+        c.drawPath(jellyPath, light);
+        light.setShader(null);
+        light.setStyle(Paint.Style.STROKE);
+        light.setStrokeWidth(Math.max(1.2f, r * 0.06f));
+        for (int i = 0; i < 4; i++) {
+            float ax = -r * 0.6f + i * (r * 0.4f);
+            float sway = (float) Math.sin(j.phase + i * 0.8f) * r * 0.22f;
+            rayPath.reset();
+            rayPath.moveTo(ax, r * 0.16f);
+            rayPath.quadTo(ax + sway, r * 0.9f, ax + sway * 1.6f, r * 1.7f);
+            light.setColor(withAlpha((j.hue == 0 ? 0xFFB48CFF : 0xFF80E0FF), 90));
+            c.drawPath(rayPath, light);
         }
+        light.setStyle(Paint.Style.FILL);
+        c.restore();
+    }
+
+    /** Depth dims towards the water's own colour: far fish are mixed into it. */
+    private int bodyColor(int hue, float depth) {
+        int base;
+        switch (hue) {
+            case 1: base = 0xFFE06A1E; break;
+            case 2: base = 0xFF1B1F26; break;
+            case 3: base = 0xFFD9A62E; break;
+            case 4: base = 0xFFF0EDE6; break;
+            default: base = 0xFFE8402E; break;
+        }
+        return blend(base, deep() ? 0xFF0A2438 : 0xFF0C3F48, Math.min(0.42f, (1f - depth) * 0.8f));
+    }
+
+    private int finColor(int hue, float depth) {
+        int base;
+        switch (hue) {
+            case 1: base = 0xFFF0924A; break;
+            case 2: base = 0xFF3A4048; break;
+            case 3: base = 0xFFEBC65C; break;
+            case 4: base = 0xFFFFFFFF; break;
+            default: base = 0xFFF26A55; break;
+        }
+        return blend(base, deep() ? 0xFF0A2438 : 0xFF0C3F48, Math.min(0.45f, (1f - depth) * 0.85f));
+    }
+
+    private static int blend(int a, int b, float k) {
+        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+        int r = (int) (ar + (br - ar) * k);
+        int g = (int) (ag + (bg - ag) * k);
+        int bl = (int) (ab + (bb - ab) * k);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
     }
 
     private static int withAlpha(int color, int alpha) {
         return (color & 0x00FFFFFF) | (alpha << 24);
     }
 
-    // ---- interaction: the remote ----
+    // ---- interaction ----
 
-    /** The viewer pressed a direction: move the food there, and let the pond answer. */
+    /** A direction was pressed: the fish head that way and a crumb lands. The key itself is never consumed. */
     void steer(int dx, int dy) {
         if (width <= 0) return;
         if (foodX < 0) {
@@ -417,38 +583,5 @@ final class PondLayer implements SurfaceHolder.Callback, Runnable {
         }
         foodX = clamp(foodX + dx * width * 0.12f, width * 0.06f, width * 0.94f);
         foodY = clamp(foodY + dy * height * 0.12f, height * 0.10f, height * 0.90f);
-        addFood(foodX, foodY);
-    }
-
-    /** The viewer confirmed: a handful of food, a wide ripple, every koi comes over. */
-    void scatter() {
-        if (width <= 0) return;
-        float cx = foodX < 0 ? width / 2f : foodX;
-        float cy = foodY < 0 ? height / 2f : foodY;
-        for (int i = 0; i < 7; i++) {
-            float a = (float) (random.nextFloat() * Math.PI * 2);
-            float r = height * (0.02f + random.nextFloat() * 0.09f);
-            addFood(cx + (float) Math.cos(a) * r, cy + (float) Math.sin(a) * r);
-        }
-        Ripple ripple = new Ripple();
-        ripple.x = cx;
-        ripple.y = cy;
-        ripple.radius = height * 0.01f;
-        ripple.life = 1f;
-        ripples.add(ripple);
-    }
-
-    private void addFood(float x, float y) {
-        Food f = new Food();
-        f.x = clamp(x, 0, width);
-        f.y = clamp(y, 0, height);
-        f.life = 9f;
-        if (food.size() < 24) food.add(f);
-        Ripple ripple = new Ripple();
-        ripple.x = f.x;
-        ripple.y = f.y;
-        ripple.radius = height * 0.005f;
-        ripple.life = 0.9f;
-        ripples.add(ripple);
     }
 }
