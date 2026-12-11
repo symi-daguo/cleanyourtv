@@ -1,13 +1,28 @@
 package com.gathin.tvhome;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.util.AttributeSet;
 import android.view.View;
+
+/**
+ * Frosted glass that samples the wallpaper in SCREEN coordinates (ported from Tigris, MIT, lesnolie/Tigris):
+ * the slab shows a blurred copy of exactly the part of the picture behind it, so the dock reads as glass over
+ * the picture rather than a translucent grey rectangle. The shader matrix is re-based on the view's window
+ * location every draw, which keeps the sampled patch correct while the grid scrolls the highlight around.
+ *
+ * <p>Blur: Tigris runs a RenderEffect blur on newer APIs. To keep this build running on the Android 6/9 sets
+ * with no GPU blur, a downscaled copy of the wallpaper is used as the shader - bilinear upscale gives the same
+ * softened look at a fraction of the cost, and the copy is made once per picture, not per frame.
+ */
 
 /**
  * A translucent glass slab: soft sheen fill, bright top specular, crisp rim and a faint outer glow.
@@ -20,6 +35,13 @@ public class GlassView extends View {
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
+    private final Matrix textureMatrix = new Matrix();
+    private final int[] location = new int[2];
+    private final Path clip = new Path();
+    private final Paint frosted = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private Bitmap shaderBitmap;
+    private Shader textureShader;
+    private boolean frostedEnabled;
     private final float density;
     private float radius;
     /** Glow colour as 0xRRGGBB: white normally, a festival's accent (diya gold) while a festive skin is on. */
@@ -74,6 +96,31 @@ public class GlassView extends View {
         invalidate();
     }
 
+    /**
+     * Give the slab a wallpaper to sample. A small downscaled copy is kept: it softens the picture for free when
+     * stretched back up and keeps the shader small on 1-2 GB sets. Passing null restores the plain gradient.
+     */
+    void setWallpaper(Bitmap picture, boolean enabled) {
+        frostedEnabled = enabled && picture != null && !picture.isRecycled();
+        if (shaderBitmap != null) {
+            shaderBitmap.recycle();
+            shaderBitmap = null;
+        }
+        textureShader = null;
+        if (frostedEnabled) {
+            try {
+                int w = Math.max(2, picture.getWidth() / 8);
+                int h = Math.max(2, picture.getHeight() / 8);
+                shaderBitmap = Bitmap.createScaledBitmap(picture, w, h, true);
+                textureShader = new android.graphics.BitmapShader(shaderBitmap,
+                        Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            } catch (Exception | OutOfMemoryError ignored) {
+                frostedEnabled = false;
+            }
+        }
+        invalidate();
+    }
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
@@ -106,7 +153,32 @@ public class GlassView extends View {
             return;
         }
 
-        canvas.drawRoundRect(rect, radius, radius, fill);
+        // Frosted glass: clip to the slab, then draw the downscaled wallpaper aligned to the SCREEN so the
+        // patch under the highlight is the patch the viewer actually sees behind it.
+        boolean sampled = false;
+        if (frostedEnabled && textureShader != null && shaderBitmap != null) {
+            int save = canvas.save();
+            clip.reset();
+            clip.addRoundRect(rect, radius, radius, Path.Direction.CW);
+            canvas.clipPath(clip);
+            getLocationInWindow(location);
+            View root = getRootView();
+            float scaleX = root.getWidth() / (float) shaderBitmap.getWidth();
+            float scaleY = root.getHeight() / (float) shaderBitmap.getHeight();
+            textureMatrix.reset();
+            textureMatrix.setScale(scaleX, scaleY);
+            textureMatrix.postTranslate(-location[0], -location[1]);
+            textureShader.setLocalMatrix(textureMatrix);
+            frosted.setShader(textureShader);
+            frosted.setAlpha(235);
+            canvas.drawRect(rect, frosted);
+            frosted.setShader(null);
+            // White veil keeps the sampled picture from competing with the icons on top of it.
+            canvas.drawRoundRect(rect, radius, radius, fill);
+            canvas.restoreToCount(save);
+            sampled = true;
+        }
+        if (!sampled) canvas.drawRoundRect(rect, radius, radius, fill);
 
         // Sheen across the top 45%: clipRect stays on the GPU (clipPath did not on the MT5895) and
         // the round rect under it keeps the top corners rounded with a flat bottom edge.

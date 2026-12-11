@@ -1,5 +1,12 @@
 # CleanYourTV 中文 / 光峰 FengOS / 海信 VIDAA 低版本 Fork
 
+> **上游同步：v3.7.0（2026-12-08）已合并**。用三方树对比（我们 / v3.6.0 / v3.7.0，仅 launcher/）定位：
+> 13 个文件直采、11 个新增、9 个手工合并。其中对创维（Coocaa/SKYWORTH）机型最关键的是
+> `stock_home_redirect` 现在识别 `HOME.CC` / `HOME.CC_MAIN` 分类，并读 `persist.service.homepage.pkg/.cls`
+> 找开机桌面——酷开的 home 类不在其包名下，只按包名前缀判断会漏。另修了 show_stats 的 CPU 假高（#4545）、
+> 环境光取色（#4675）、壁纸 sRGB 解码（#4317），新增 `wait_storage` / `settings_button_panel` 开关。
+
+
 本仓库 fork 自 [Gathin23/cleanyourtv](https://github.com/Gathin23/cleanyourtv)，基于上游 **v3.0**。
 保留上游全部功能和构建方式，增加简体中文补全、光峰/峰米 FengOS 的 Home 键适配，以及
 **Android 6.0（API 23）低版本支持**（海信 VIDAA）。

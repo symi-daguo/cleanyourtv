@@ -469,10 +469,25 @@ final class WallpaperPlayer {
         void brightness(int level);
     }
 
+    interface OnPicture {
+        void picture(android.graphics.Bitmap bitmap);
+    }
+
     private OnBrightness onBrightness;
+    private OnPicture onPicture;
 
     void setOnBrightness(OnBrightness listener) {
         onBrightness = listener;
+    }
+
+    /** The picture itself, for views that sample it (GlassView's frosted dock). */
+    void setOnPicture(OnPicture listener) {
+        onPicture = listener;
+    }
+
+    /** Live bitmap for sampling; may be null before the first picture. Never retain it past a frame. */
+    android.graphics.Bitmap currentBitmap() {
+        return current;
     }
 
     /**
@@ -510,6 +525,7 @@ final class WallpaperPlayer {
             int level = brightnessOf(bitmap);
             if (level >= 0) onBrightness.brightness(level);
         }
+        if (onPicture != null) onPicture.picture(bitmap);
     }
 
     /** Bundled pictures rotate a minute at a time when the set gives us no interval to read. */

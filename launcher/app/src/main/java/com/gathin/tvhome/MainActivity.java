@@ -522,6 +522,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         int beforeWallpaper = root.getChildCount();
         wallpaperPlayer = new WallpaperPlayer(this, root, cfg);
         if (cfg.textColorAuto) wallpaperPlayer.setOnBrightness(this::applyHeaderContrast);
+        // Frosted dock: feed every new wallpaper into the highlight so it samples the picture behind it.
+        if (cfg.frostedGlass) wallpaperPlayer.setOnPicture(bmp -> {
+            if (glass != null) glass.setWallpaper(bmp, true);
+        });
         // Above the still picture (which stays on screen until the first video frame), below the UI. The layer
         // is a SurfaceView: its surface sits behind this window, so the window must leave its own pixels
         // transparent there - one opaque background fill over the whole root and the video is invisible.
@@ -553,6 +557,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         sky.setIntensity(cfg.skyIntensity);
         glass = findViewById(R.id.glass);
         glass.setStyle(cfg.glassStyle);
+        // A video wallpaper has no WallpaperPlayer bitmap, so feed one decoded frame to the frosted dock:
+        // it should sample something close to what is actually behind the tiles.
+        if (cfg.frostedGlass) {
+            if (videoLayer != null) {
+                java.util.List<java.io.File> clips = VideoLayer.videos(this, cfg.videoFile);
+                if (!clips.isEmpty()) feedVideoFrame(clips.get(0));
+            } else {
+                // A picture wallpaper may have loaded before the callback was registered; take its live bitmap.
+                android.graphics.Bitmap still = wallpaperPlayer.currentBitmap();
+                if (still != null) glass.setWallpaper(still, true);
+            }
+        }
         if (festive) glass.setAccent(festival.accentColor());
         ambient = findViewById(R.id.ambient);
         // The glow is one bitmap, so its alpha can be applied while drawing it. Otherwise every frame of
@@ -1225,6 +1241,26 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * reads, above it the dark ink does. Only the header block follows - the dock and the tiles keep the colours
      * the theme set, because they sit on their own cards.
      */
+    /** One frame from a video clip, used as the frosted dock's sample when the wallpaper is a video. */
+    private void feedVideoFrame(java.io.File clip) {
+        if (glass == null || clip == null) return;
+        android.media.MediaMetadataRetriever r = null;
+        try {
+            r = new android.media.MediaMetadataRetriever();
+            r.setDataSource(clip.getAbsolutePath());
+            android.graphics.Bitmap frame = r.getFrameAtTime(2_000_000L);  // 2 s in, past any fade-in
+            if (frame != null) {
+                glass.setWallpaper(frame, true);
+                frame.recycle();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (r != null) {
+                try { r.release(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
     private void applyHeaderContrast(int level) {
         boolean lightPicture = level >= 130;
         int ink = lightPicture ? Color.rgb(22, 28, 34) : Color.WHITE;
