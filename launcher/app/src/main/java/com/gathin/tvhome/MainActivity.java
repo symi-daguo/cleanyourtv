@@ -560,14 +560,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // A video wallpaper has no WallpaperPlayer bitmap, so feed one decoded frame to the frosted dock:
         // it should sample something close to what is actually behind the tiles.
         if (cfg.frostedGlass) {
-            if (videoLayer != null) {
-                java.util.List<java.io.File> clips = VideoLayer.videos(this, cfg.videoFile);
-                if (!clips.isEmpty()) feedVideoFrame(clips.get(0));
-            } else {
-                // A picture wallpaper may have loaded before the callback was registered; take its live bitmap.
-                android.graphics.Bitmap still = wallpaperPlayer.currentBitmap();
-                if (still != null) glass.setWallpaper(still, true);
-            }
+            // Do NOT pull a frame from the video with MediaMetadataRetriever here: it opens a SECOND decoder on the
+            // same file while VideoLayer is initialising, and on the Xiaomi's MiPlayerAdapter that makes the video
+            // layer give up entirely (black background, videoLayer = null). Without a still picture to sample the
+            // frosted slab simply keeps its white veil - the dock still looks like glass, just not tinted.
+            android.graphics.Bitmap still = wallpaperPlayer.currentBitmap();
+            if (still != null) glass.setWallpaper(still, true);
         }
         if (festive) glass.setAccent(festival.accentColor());
         ambient = findViewById(R.id.ambient);
@@ -1241,26 +1239,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * reads, above it the dark ink does. Only the header block follows - the dock and the tiles keep the colours
      * the theme set, because they sit on their own cards.
      */
-    /** One frame from a video clip, used as the frosted dock's sample when the wallpaper is a video. */
-    private void feedVideoFrame(java.io.File clip) {
-        if (glass == null || clip == null) return;
-        android.media.MediaMetadataRetriever r = null;
-        try {
-            r = new android.media.MediaMetadataRetriever();
-            r.setDataSource(clip.getAbsolutePath());
-            android.graphics.Bitmap frame = r.getFrameAtTime(2_000_000L);  // 2 s in, past any fade-in
-            if (frame != null) {
-                glass.setWallpaper(frame, true);
-                frame.recycle();
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (r != null) {
-                try { r.release(); } catch (Exception ignored) {}
-            }
-        }
-    }
-
     private void applyHeaderContrast(int level) {
         boolean lightPicture = level >= 130;
         int ink = lightPicture ? Color.rgb(22, 28, 34) : Color.WHITE;
