@@ -204,7 +204,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private TextView stats;
     private List<RaceWeekend.Race> raceCalendar;
     private View racePanel;
-    private TextView raceKicker, raceHeadline, raceSessions;
+    private TextView raceKicker, raceHeadline, raceSessions, raceWhen;
     /** game_day: each team's next game from an add-on, rotating in the race panel; null when the key is off. */
     private GameDay gameDay;
     private View raceBar;
@@ -483,6 +483,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         settingsKeycodes = cfg.settingsKeycodes;
         settingsKeyPanel = cfg.settingsKeyPanel;
         settingsKeyClearTask = cfg.settingsKeyClearTask;
+        HomeKeyService.powerMenuViaSettings = cfg.powerMenuViaSettings;
         COLUMNS = cfg.columns;
         animations = cfg.animations;
         advancedEffects = cfg.animations && cfg.advancedEffects;
@@ -634,6 +635,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         raceKicker = findViewById(R.id.raceKicker);
         raceHeadline = findViewById(R.id.raceHeadline);
         raceSessions = findViewById(R.id.raceSessions);
+        raceWhen = findViewById(R.id.raceWhen);
         raceBar = findViewById(R.id.raceBar);
         racePager = findViewById(R.id.racePager);
         gameDay = GameDay.create(this, cfg.gameDay, handler, this::updatePanel);
@@ -2369,6 +2371,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private HandlerThread statsThread;
     /** The current run's handler; a run whose handler is no longer this one stops (volatile: read off-thread). */
     private volatile Handler statsBg;
+    private final CpuDisplay cpuDisplay = new CpuDisplay();
+
+    static final class CpuDisplay {
+        private int last = -1;
+
+        int update(int sample) {
+            if (sample >= 0) last = sample;
+            return last;
+        }
+    }
 
     private void startStats() {
         if (statsThread != null) return;
@@ -2413,7 +2425,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private String readStatsLine() {
-        int cpu = cpuPercent();
+        int cpu = cpuDisplay.update(cpuPercent());
         // cpu < 0 on the first call after a resume (needs two samples to compute a delta).
         // The 200 ms wait that used to force a second sample here landed in the system draw-burst,
         // producing a falsely high figure (77-99 %) on an idle device (#4545). The line already
@@ -2932,6 +2944,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         GameDay.Turn t = turns.get(on);
         if (t.f1) {
             raceBar.setBackgroundResource(R.drawable.race_bar);
+            setRaceBarHeight(Math.round(13 * density));
+            raceWhen.setVisibility(View.GONE);
             raceSessions.setVisibility(View.VISIBLE);
             updateRace();
         } else {
@@ -2948,12 +2962,24 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 String in = RaceWeekend.countdown(getResources(), GameDay.until(t, now));
                 raceHeadline.setText(t.word.isEmpty() ? in : getString(R.string.race_next, t.word, in));
             }
-            // No session times for a game: the line takes no room, so the dots sit under the countdown.
+            // The day and time the game starts, under its top line, with the bar beside both.
+            raceWhen.setText(GameDay.when(t.startMs, getString(R.string.date_format),
+                    ClockFormat.is24(this, clockFormat), Locale.getDefault(), java.time.ZoneId.systemDefault()));
+            raceWhen.setVisibility(View.VISIBLE);
+            setRaceBarHeight(ViewGroup.LayoutParams.MATCH_PARENT);
             raceSessions.setVisibility(View.GONE);
             racePanel.setVisibility(View.VISIBLE);
         }
         showPager(turns.size(), on);
         if (turns.size() > 1 && !stopped) handler.postDelayed(turnTick, GameDay.delayToNextTurn(since, seconds));
+    }
+
+    /** 13dp beside the F1 kicker; the full height of the top line and start time on a game turn. */
+    private void setRaceBarHeight(int height) {
+        ViewGroup.LayoutParams lp = raceBar.getLayoutParams();
+        if (lp.height == height) return;
+        lp.height = height;
+        raceBar.setLayoutParams(lp);
     }
 
     /** One dot per turn, the one on screen bright; none for a single turn. */
@@ -3185,6 +3211,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * Settings that floats up.
      */
     private void applyFestiveSkin(TextView inputs, TextView settings) {
+        if (festival.isWinter()) {
+            bell = new BellDrawable(density);
+            FairyLightsDrawable lights = new FairyLightsDrawable(density, festival.isNewYear());
+            WinterIconDrawable icon = new WinterIconDrawable(density,
+                    festival.isNewYear() ? WinterIconDrawable.STAR : WinterIconDrawable.TREE);
+            bell.setReducedMotion(reducedMotion);
+            lights.setReducedMotion(reducedMotion);
+            icon.setReducedMotion(reducedMotion);
+            lamp = lights;
+            setFestiveIcon(inputs, bell);
+            setFestiveIcon(btnWifi, lights);
+            setFestiveIcon(settings, icon);
+            addFocusAction(inputs, bell::ring);
+            addFocusAction(settings, icon::nudge);
+            return;
+        }
         if (festival.isHalloween()) {
             SpookyIconDrawable bat = new SpookyIconDrawable(getResources(), density, SpookyIconDrawable.BAT);
             SpookyIconDrawable ghost = new SpookyIconDrawable(getResources(), density, SpookyIconDrawable.GHOST);
@@ -3236,6 +3278,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             root.addView(bats, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             bats.play(16, 2800, () -> root.removeView(bats));
+            return;
+        }
+        if (festival.isWinter()) {
+            boolean newYear = festival.isNewYear();
+            SnowfallView snow = new SnowfallView(this, newYear);
+            root.addView(snow, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            snow.play(newYear ? 80 : 70, newYear ? 2600 : 4200, () -> root.removeView(snow));
             return;
         }
         PetalShowerView shower = new PetalShowerView(this);

@@ -1,5 +1,12 @@
 # CleanYourTV 中文 / 光峰 FengOS / 海信 VIDAA 低版本 Fork
 
+> **上游同步：v3.8.0（2026-12-21）已合并**。三方树对比（我们 / v3.7.0 / v3.8.0）定位 56 改 + 6 新增：
+> 44 个直采、6 个新增（BootListing / FairyLightsDrawable / SnowfallView / WinterIconDrawable + 2 个测试）、
+> 6 个手工合并。节日版皮肤（圣诞/新年彩灯、雪花、桌面图标）随主题启用，不默认开启；
+> 另合入冷启动不等待只读 USB（#4868）、Xiaomi STR 待机 `:home` 进程开关、Hisense Launch Management
+> `BOOT_LISTING`、Google TV 语音搜索结果不被重定向、CPU 显示跨 resume 修复。版本 3.7 → **3.8**（code 17）。
+
+
 > **上游同步：v3.7.0（2026-12-08）已合并**。用三方树对比（我们 / v3.6.0 / v3.7.0，仅 launcher/）定位：
 > 13 个文件直采、11 个新增、9 个手工合并。其中对创维（Coocaa/SKYWORTH）机型最关键的是
 > `stock_home_redirect` 现在识别 `HOME.CC` / `HOME.CC_MAIN` 分类，并读 `persist.service.homepage.pkg/.cls`

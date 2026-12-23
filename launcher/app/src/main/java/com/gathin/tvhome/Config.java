@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * The launcher's settings: the values in res/values/config.xml, with an optional overlay read from
@@ -140,6 +141,8 @@ final class Config {
     final boolean glowSnap;
     /** The remote's Settings button clears the TV Settings task before opening it (config.xml / theme settings_key_clear_task). */
     final boolean settingsKeyClearTask;
+    /** Restart row opens TV Settings About page instead of GLOBAL_ACTION_POWER_DIALOG (power_menu_via_settings). */
+    final boolean powerMenuViaSettings;
     /** App library as a round button in the top bar (config.xml library_button); needs app_library. */
     final boolean libraryButton;
     /** The App library pill after the last Home row; false hides it while libraryButton is on (show_library_pill). */
@@ -331,7 +334,7 @@ final class Config {
                    boolean handleViewInputs, boolean tileMenu, boolean dockEvenPadding, boolean dockBand, boolean cinematicDots, boolean cinematicWhiteFocus, boolean wifiStatusColor, int cinematicScrim, int cinematicArt,
                    Map<String, Set<String>> wallpaperMoods, boolean gamepadPassthrough, boolean consumeVolumeKeys, boolean volumePausesFilter, boolean homeIgnoreChannelKeys, boolean powerOnHome, boolean waitStorage, boolean homeLongPressHome, boolean wifiStatusWarnings, List<String> topBarApps, boolean showGreeting, boolean headerWhite, boolean textColorAuto, boolean clockWallpaper, int clockWallpaperDim, boolean clockGlow, String glassStyle, boolean frostedGlass, boolean singleRow, boolean dockBandAll, boolean lunarDate, int lunarUtcOffset, boolean dateBelowClock, boolean vpnPill, String locale, boolean powerOnHomeAlways, boolean inputsConnectedOnly, boolean inputsCecStateOnly,
                    int openOnStartNetworkWait, boolean openOnStartOnWake, boolean iconOnlyVpn, String clockFormat, boolean backOpensClock, boolean glowSnap,
-                   boolean settingsKeyClearTask, boolean settingsButtonPanel, boolean wallpaperMotion, int tileOpacity, boolean videoWallpaper, boolean pondWallpaper, String pondTheme, String videoFile,
+                   boolean settingsKeyClearTask, boolean powerMenuViaSettings, boolean settingsButtonPanel, boolean wallpaperMotion, int tileOpacity, boolean videoWallpaper, boolean pondWallpaper, String pondTheme, String videoFile,
                    boolean screensaverVideo, boolean videoTextureView, int videoDim, int videoRotationMinutes) {
         this.handleViewInputs = handleViewInputs;
         this.tileMenu = tileMenu;
@@ -385,6 +388,7 @@ final class Config {
         this.backOpensClock = backOpensClock;
         this.glowSnap = glowSnap;
         this.settingsKeyClearTask = settingsKeyClearTask;
+        this.powerMenuViaSettings = powerMenuViaSettings;
         this.libraryButton = libraryButton;
         this.showLibraryPill = showLibraryPill;
         this.wifiLabelWidth = wifiLabelWidth;
@@ -483,7 +487,14 @@ final class Config {
 
     /** The folder the theme tools push into; null when external storage is unavailable. */
     static File dir(Context ctx) {
-        return ctx.getExternalFilesDir(null);
+        return dir(new File(Environment.getExternalStorageDirectory(), "Android/data/" + ctx.getPackageName() + "/files"),
+                () -> ctx.getExternalFilesDir(null));
+    }
+
+    /** Primary folder once it exists, else the framework's answer: getExternalFilesDir() creates the folder
+     *  on every mounted volume and a read-only NTFS USB drive stalled cold start for ~48 s (TCL G10, #4868). */
+    static File dir(File primary, Supplier<File> fallback) {
+        return primary.isDirectory() ? primary : fallback.get();
     }
 
     static Config load(Context ctx) {
@@ -533,6 +544,7 @@ final class Config {
         boolean backOpensClock = res.getBoolean(R.bool.back_opens_clock);
         boolean glowSnap = res.getBoolean(R.bool.glow_snap);
         boolean settingsKeyClearTask = res.getBoolean(R.bool.settings_key_clear_task);
+        boolean powerMenuViaSettings = res.getBoolean(R.bool.power_menu_via_settings);
         boolean settingsButtonPanel = res.getBoolean(R.bool.settings_button_panel);
         boolean libraryButton = res.getBoolean(R.bool.library_button);
         boolean showLibraryPill = res.getBoolean(R.bool.show_library_pill);
@@ -665,6 +677,7 @@ final class Config {
             backOpensClock = bool(json, "back_opens_clock", backOpensClock);
             glowSnap = bool(json, "glow_snap", glowSnap);
             settingsKeyClearTask = bool(json, "settings_key_clear_task", settingsKeyClearTask);
+            powerMenuViaSettings = bool(json, "power_menu_via_settings", powerMenuViaSettings);
             settingsButtonPanel = bool(json, "settings_button_panel", settingsButtonPanel);
             libraryButton = bool(json, "library_button", libraryButton);
             showLibraryPill = bool(json, "show_library_pill", showLibraryPill);
@@ -808,7 +821,7 @@ final class Config {
                 Math.max(0, Math.min(90, clockWallpaperDim)), clockGlow, glassStyle, frostedGlass, singleRow && dockRow, dockBandAll, lunar, lunarOffset,
                 dateBelowClock, vpnPill, locale, powerOnHomeAlways, inputsConnectedOnly, inputsCecStateOnly,
                 Math.max(0, Math.min(600, openOnStartNetworkWait)), openOnStartOnWake, iconOnlyVpn, clockFormat, backOpensClock, glowSnap,
-                settingsKeyClearTask, settingsButtonPanel, wallpaperMotion, tileOpacity, videoWallpaper, pondWallpaper, pondTheme, videoFile, screensaverVideo, videoTextureView, videoDim, videoRotationMinutes);
+                settingsKeyClearTask, powerMenuViaSettings, settingsButtonPanel, wallpaperMotion, tileOpacity, videoWallpaper, pondWallpaper, pondTheme, videoFile, screensaverVideo, videoTextureView, videoDim, videoRotationMinutes);
     }
 
     /**

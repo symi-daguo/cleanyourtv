@@ -27,8 +27,15 @@ android {
         // with "NoClassDefFoundError: RemoteKeys$$ExternalSyntheticLambda1" on an Android 6 set.
         minSdk launcherMinSdk
         targetSdk 34
-        versionCode 16
-        versionName '3.7'
+        versionCode 17
+        versionName '3.8'
+        // BOOT_LISTING=1 (build-and-install): builds BootListing enabled, for Hisense's Launch Management (#3304).
+        manifestPlaceholders = [
+            bootListing: providers.gradleProperty('bootListing').getOrElse('false'),
+            // On Xiaomi MFTP0 (Android 9) PowerManagerService's STR handler force-stops every
+            // process whose name has no colon. A private ":home" process survives standby (#1434).
+            launcherProcessName: providers.gradleProperty('launcherProcessName').getOrElse(providers.gradleProperty('launcherApplicationId').getOrElse('com.gathin.tvhome')),
+        ]
     }
 
     sourceSets {

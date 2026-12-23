@@ -18,6 +18,8 @@
          list (ServiceRepair). Granted with pm grant by build-and-install when a helper is enabled. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Only so Hisense's Launch Management can list the launcher (BootListing below); nothing runs at boot. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Orders the grid by how much each app has actually been used (AppAdapter.loadUsage). Without the grant the
          query returns nothing and the grid stays alphabetical, which is the same behaviour as before. Grant it with
          "adb shell appops set com.gathin.tvhome GET_USAGE_STATS allow". -->
@@ -83,7 +85,8 @@
         android:banner="@drawable/banner"
         android:theme="@style/Theme.TvHome"
         android:allowBackup="false"
-        android:localeConfig="@xml/locales_config">
+        android:localeConfig="@xml/locales_config"
+        android:process="${launcherProcessName}">
 
         <activity
             android:name=".MainActivity"
@@ -244,6 +247,18 @@
             android:permission="android.permission.WRITE_SECURE_SETTINGS">
             <intent-filter>
                 <action android:name="com.gathin.tvhome.GUARD" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Does nothing. Hisense songshan (Android 11) lists only apps with a declared BOOT_COMPLETED receiver
+             in Device Assistant > App Manager > Self-launched applications; disabled in every build but
+             BOOT_LISTING=1 (#3304). -->
+        <receiver
+            android:name=".BootListing"
+            android:enabled="${bootListing}"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 
